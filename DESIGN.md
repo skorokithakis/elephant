@@ -20,6 +20,7 @@ The goal is distribution and preservation. Retrieval for end users is out of sco
 - **Dataset**: A fixed group of files from one collection, distributed as one torrent. It is the unit the server assigns to providers. A dataset never changes after it is published.
 - **Size cap**: The largest total size a dataset can have. The operator sets it (starting value: 10 GB).
 - **Manifest**: A text file inside each dataset that maps file hashes to original file names.
+- **Index**: The list of every active dataset's ID and name. Every client keeps a copy.
 - **Seed**: The operator's machine that holds every dataset and uploads it to the first providers.
 - **Live client**: A client that has polled the server within the liveness window (starting value: 24 hours).
 - **Copy**: A dataset that a live client holds in full. The seed does not count as a copy.
@@ -99,6 +100,8 @@ Two names with the same content are two lines with the same hash. A manifest can
 
 A dataset's ID is the info hash of its torrent (BitTorrent's own hash of the torrent's content description). The client can therefore check any .torrent file it receives against the ID it was given.
 
+The torrent's name is the collection name and a sequence number, e.g. `gutenberg-000042`. A torrent therefore says which collection it belongs to.
+
 Torrents are BitTorrent v1 and public. They list the operator's tracker and also allow DHT. The tracker gives fast peer discovery. DHT keeps the swarm findable if the operator disappears.
 
 ## Client and server protocol
@@ -114,6 +117,14 @@ Each poll carries the client's full state:
 The response is the complete list of datasets the server wants this client to hold. The client compares it with what it has and works out what to do. Because both sides send full state, a lost or repeated message cannot cause a wrong action.
 
 The client downloads the .torrent file for a new dataset from the server over HTTPS.
+
+### The index
+
+The index is a text file with one line per active dataset: the dataset ID and the torrent name. At about 50 bytes per line, 10,000 datasets come to roughly 500 KB.
+
+Each response carries the hash of the current index. When that differs from the hash of the copy the client has, the client downloads the new index from the server and keeps it as `index` in its storage directory.
+
+The index exists for the day the operator is gone. A dataset ID is enough for any BitTorrent client to find a dataset's swarm, so one provider's copy of the index leads to every dataset. See [Failure scenarios](#failure-scenarios).
 
 ## Assignment
 
@@ -142,7 +153,7 @@ A full network could never take new content, so one exception exists. When a cli
 
 The margin stops datasets from moving back and forth. The server makes at most one swap per poll.
 
-A server that starts without client records (a new replica) makes no swaps until one liveness window has passed. Until then its counts are too low to trust.
+After every start, the server makes no swaps for two poll intervals. A new replica has no client records, and a server that was down for long has stale ones. In both cases the counts are too low to trust until every live client has polled once.
 
 ### Capacity
 
@@ -194,7 +205,34 @@ The first version uses SQLite.
 
 A second server needs only the dataset records and the .torrent files. Clients that connect to it report what they hold, and it rebuilds the client records from those reports.
 
-If the operator disappears, anyone with the full set of torrent files can rebuild the collections from the swarms. The manifests give back the original names. One file can be fetched alone: find the dataset whose manifest lists it and download just that file from the swarm.
+## Failure scenarios
+
+### A provider leaves
+
+The provider stops polling. Once the liveness window has passed, the server no longer counts its datasets. Those datasets now have fewer assignments, so their selection weight rises. Providers with free space receive them, and full providers can receive them through a swap. The data comes from the remaining copies or from the seed.
+
+A provider that comes back reports what it still holds and is counted again.
+
+A dataset is lost only when every copy and the seed are gone.
+
+### The server is down for a while
+
+Clients keep their data, keep seeding, and keep retrying the poll. Nothing is added or removed until the server answers again.
+
+### The operator is gone for good
+
+Everything needed to rebuild the collections is on the providers: the data, the manifests inside the datasets, and the index. Nothing has to be saved from the operator beforehand.
+
+1. Get the `index` file from any provider. Elephant has no channel for this once the server is gone, so a provider has to publish it by other means.
+2. Download each dataset in the index with any BitTorrent client, using the magnet link `magnet:?xt=urn:btih:<dataset ID>`. The client finds peers through DHT and gets the torrent's description from them.
+3. Read each dataset's `manifest`. For every line, copy the file at `<hash[0:2]>/<hash>` to `<collection>/<path>`. The collection name comes from the torrent name. If the file is not in that dataset, it is at the same hash path in another one.
+4. Check each file: its SHA-256 hash must equal its file name.
+
+A planned command, `elephant rebuild`, does steps 3 and 4 over a directory of downloaded datasets. It is not part of the first version.
+
+To fetch one file, download only the `manifest` of each dataset, find the line with the name, and download that one file from its swarm.
+
+Two limits apply. Only datasets that still have a reachable copy can be recovered, and a provider's index is only as recent as its last poll.
 
 ## Security considerations
 
