@@ -203,7 +203,7 @@
                 </svg>
               </span>
               <h3>Ingest the collection</h3>
-              <p>Files are hashed and deduplicated.</p>
+              <p>Every file is hashed with SHA-256.</p>
             </div>
           </li>
           <li class="step">
@@ -290,8 +290,8 @@
             <p>Deletion orders are signed with the operator's private key, which never lives on the server. A compromised server cannot order deletion, but it can fill a disk with new assignments.</p>
           </div>
           <div class="point">
-            <h3>Deduplicated at ingest</h3>
-            <p>Every file is hashed with SHA-256 when it is ingested. A file already held by an active dataset is not packed again, so no two active datasets contain it.</p>
+            <h3>Each dataset stands alone</h3>
+            <p>Every dataset holds all the files its manifest names, so it can be restored without any other torrent. Identical files are stored once on your disks through hard links.</p>
           </div>
           <div class="point">
             <h3>Nothing else for volunteers to run</h3>
@@ -349,7 +349,7 @@
           </div>
           <div class="row">
             <h3>Rebuild with any BitTorrent client</h3>
-            <p>Any BitTorrent client with DHT can fetch a dataset from its ID. Download the datasets in the index, read their manifests, copy files back to their names, and check each file's SHA-256 hash.</p>
+            <p>Any BitTorrent client with DHT can fetch a dataset from its ID. Download the datasets in the index, read each one's manifest, copy files back to their names, and check each file's SHA-256 hash.</p>
           </div>
         </div>
         <p class="note">Any dataset that still has a reachable copy can be rebuilt, and a volunteer's index is only as recent as its last poll.</p>
