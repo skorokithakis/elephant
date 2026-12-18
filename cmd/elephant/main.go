@@ -26,17 +26,19 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: elephant <ingest|server|keygen> [flags]")
+		return errors.New("usage: elephant <ingest|server|client|keygen> [flags]")
 	}
 	switch args[0] {
 	case "ingest":
 		return runIngest(args[1:])
 	case "server":
 		return runServer(args[1:])
+	case "client":
+		return runClient(args[1:])
 	case "keygen":
 		return runKeygen(args[1:], os.Stdout)
 	default:
-		return fmt.Errorf("unknown command %q (usage: elephant <ingest|server|keygen> [flags])", args[0])
+		return fmt.Errorf("unknown command %q (usage: elephant <ingest|server|client|keygen> [flags])", args[0])
 	}
 }
 
