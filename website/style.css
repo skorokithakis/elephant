@@ -11,6 +11,17 @@
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --wrap: 1220px;
   --gutter: clamp(1.25rem, 4vw, 3rem);
+  --text-small: 0.95rem;
+  --text-body: 1.0625rem;
+  --text-lead: clamp(1.125rem, 1.5vw, 1.32rem);
+  --text-eyebrow: clamp(1.05rem, 1.5vw, 1.2rem);
+  --text-subtitle: clamp(1.35rem, 2.1vw, 1.85rem);
+  --text-heading: clamp(2.5rem, 4.9vw, 4.1rem);
+  --text-hero: clamp(3rem, 5.8vw, 4.85rem);
+  --space-section: clamp(4rem, 8vw, 7rem);
+  --space-column: clamp(2rem, 6vw, 6rem);
+  --space-heading: clamp(1.75rem, 3vw, 2.25rem);
+  --space-copy: clamp(1.25rem, 2.5vw, 1.75rem);
 }
 
 *,
@@ -29,7 +40,7 @@ body {
   background: var(--paper);
   color: var(--ink);
   font-family: var(--sans);
-  font-size: 1.0625rem;
+  font-size: var(--text-body);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
@@ -108,7 +119,7 @@ a:hover {
   flex-wrap: wrap;
   align-items: baseline;
   gap: clamp(1rem, 2.2vw, 1.85rem);
-  font-size: 0.95rem;
+  font-size: var(--text-small);
   font-weight: 600;
 }
 
@@ -143,15 +154,20 @@ a:hover {
   padding: clamp(3.5rem, 7vw, 6.5rem) clamp(1.5rem, 4.5vw, 4.5rem) clamp(3.5rem, 7vw, 6rem) max(var(--gutter), calc((100vw - var(--wrap)) / 2));
 }
 
-.hero h1 {
+.hero h1,
+.section h2,
+.final-cta h2 {
   margin: 0;
-  color: var(--ink);
   font-family: var(--display);
-  font-size: clamp(3rem, 5.8vw, 4.85rem);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.01em;
   text-wrap: balance;
+}
+
+.hero h1 {
+  color: var(--ink);
+  font-size: var(--text-hero);
 }
 
 .hero-line {
@@ -166,9 +182,9 @@ a:hover {
 
 .lede {
   max-width: 36ch;
-  margin: clamp(1.75rem, 3vw, 2.25rem) 0 0;
+  margin: var(--space-heading) 0 0;
   color: var(--ink);
-  font-size: clamp(1.125rem, 1.5vw, 1.32rem);
+  font-size: var(--text-lead);
   line-height: 1.5;
 }
 
@@ -230,89 +246,59 @@ a:hover {
 }
 
 .section {
-  padding-block: clamp(4rem, 8vw, 7rem);
+  padding-block: var(--space-section);
   border-bottom: 1px solid var(--line-strong);
 }
 
 .section h2 {
-  margin: 0;
   color: var(--ink);
-  font-family: var(--display);
-  font-size: clamp(2.5rem, 4.9vw, 4.1rem);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-  text-wrap: balance;
+  font-size: var(--text-heading);
 }
 
-.audience-label {
+.eyebrow {
   margin: 0.45rem 0 0;
   color: var(--green);
   font-family: var(--display);
-  font-size: clamp(1.05rem, 1.5vw, 1.2rem);
+  font-size: var(--text-eyebrow);
   font-style: italic;
   line-height: 1.3;
+}
+
+.subtitle {
+  max-width: 26em;
+  margin: var(--space-heading) 0 var(--space-copy);
+  color: var(--green);
+  font-family: var(--display);
+  font-size: var(--text-subtitle);
+  line-height: 1.35;
 }
 
 .body-copy {
   max-width: 65ch;
   margin: 0;
-  font-size: 1.06rem;
+  font-size: var(--text-body);
   line-height: 1.65;
 }
 
+.split-layout,
+.recovery-layout,
+.final-cta-inner {
+  display: grid;
+  gap: var(--space-column);
+  align-items: start;
+}
+
 .split-layout {
-  display: grid;
-  grid-template-columns: minmax(10rem, 0.28fr) minmax(0, 1fr);
-  gap: clamp(1.5rem, 4vw, 4.5rem);
-  align-items: start;
-}
-
-.example {
-  max-width: 26em;
-  margin: clamp(1.75rem, 3vw, 2.25rem) 0 clamp(1.25rem, 2.5vw, 1.75rem);
-  color: var(--green);
-  font-family: var(--display);
-  font-size: clamp(1.35rem, 2.1vw, 1.85rem);
-  line-height: 1.35;
-  letter-spacing: 0;
-}
-
-.volunteer-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: clamp(2rem, 6vw, 6rem);
-  align-items: start;
-}
-
-.volunteer-heading h2 {
-  max-width: 11ch;
-  font-size: clamp(2.6rem, 5.2vw, 4.4rem);
-}
-
-.volunteer-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-  padding-top: clamp(2.5rem, 5vw, 4rem);
-}
-
-.body-copy--lead {
-  font-size: clamp(1.15rem, 1.7vw, 1.35rem);
-  line-height: 1.55;
+  grid-template-columns: minmax(12rem, 0.28fr) minmax(0, 1fr);
 }
 
 .recovery-layout {
-  display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: clamp(2rem, 6vw, 6rem);
-  align-items: start;
 }
 
 .section--recovery h2 {
   color: var(--green);
   font-style: italic;
-  font-size: clamp(2.4rem, 4.8vw, 4.2rem);
 }
 
 .recovery-layout .body-copy {
@@ -320,34 +306,26 @@ a:hover {
 }
 
 .final-cta {
-  padding-block: clamp(4rem, 8vw, 6.5rem);
+  padding-block: var(--space-section);
   background: var(--green);
   color: var(--paper);
 }
 
 .final-cta-inner {
-  display: grid;
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
-  gap: clamp(2rem, 6vw, 5rem);
   align-items: end;
 }
 
 .final-cta h2 {
-  margin: 0;
   color: var(--paper);
-  font-family: var(--display);
-  font-size: clamp(2.5rem, 5vw, 4.5rem);
-  font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.01em;
-  text-wrap: balance;
+  font-size: var(--text-heading);
 }
 
 .final-cta-copy p {
   max-width: 32ch;
   margin: 0 0 1.75rem;
   color: var(--mint);
-  font-size: 1.125rem;
+  font-size: var(--text-lead);
   line-height: 1.5;
 }
 
@@ -365,7 +343,7 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  font-size: 0.95rem;
+  font-size: var(--text-small);
 }
 
 .footer-inner p {
@@ -423,23 +401,14 @@ a:hover {
 
 @media (max-width: 840px) {
   .split-layout,
-  .volunteer-layout,
   .recovery-layout,
   .final-cta-inner {
     grid-template-columns: 1fr;
     gap: 1.5rem;
   }
 
-  .audience-label {
+  .eyebrow {
     margin-top: 0;
-  }
-
-  .volunteer-copy {
-    padding-top: 0;
-  }
-
-  .volunteer-heading h2 {
-    max-width: 14ch;
   }
 
   .recovery-layout .body-copy {
@@ -452,6 +421,11 @@ a:hover {
 }
 
 @media (max-width: 640px) {
+  :root {
+    --text-hero: clamp(2.25rem, 9.8vw, 3rem);
+    --text-heading: clamp(2rem, 8.5vw, 2.5rem);
+  }
+
   .header-inner {
     flex-direction: column;
     align-items: flex-start;
@@ -467,15 +441,6 @@ a:hover {
 
   .site-nav a {
     padding-block: 0.15rem 0.3rem;
-  }
-
-  .hero h1 {
-    font-size: clamp(2.25rem, 9.8vw, 3rem);
-  }
-
-  .section h2,
-  .final-cta h2 {
-    font-size: clamp(2rem, 8.5vw, 2.5rem);
   }
 
   .hero-art svg {
