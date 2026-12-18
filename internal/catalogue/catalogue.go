@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	_ "modernc.org/sqlite"
 
@@ -51,6 +52,35 @@ CREATE TABLE IF NOT EXISTS paths (
 	PRIMARY KEY (dataset_id, path),
 	FOREIGN KEY (dataset_id, file_hash)
 		REFERENCES dataset_files (dataset_id, file_hash)
+);
+
+-- Timestamps are Unix seconds. token_hash stores a SHA-256 digest of the provider's
+-- secret token so the database never holds the bearer secret itself.
+CREATE TABLE IF NOT EXISTS providers (
+	id INTEGER PRIMARY KEY,
+	token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) > 0),
+	address TEXT NOT NULL CHECK (length(address) > 0),
+	port INTEGER NOT NULL CHECK (port > 0 AND port <= 65535),
+	allocated_bytes INTEGER NOT NULL CHECK (allocated_bytes >= 0),
+	last_poll_at INTEGER NOT NULL CHECK (last_poll_at >= 0),
+	created_at INTEGER NOT NULL CHECK (created_at >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS assignments (
+	provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+	dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+	assigned_at INTEGER NOT NULL CHECK (assigned_at >= 0),
+	PRIMARY KEY (provider_id, dataset_id)
+);
+
+CREATE TABLE IF NOT EXISTS provider_datasets (
+	provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+	dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+	downloaded_bytes INTEGER NOT NULL CHECK (downloaded_bytes >= 0),
+	wanted INTEGER NOT NULL CHECK (wanted IN (0, 1)),
+	last_copy_test_at INTEGER CHECK (last_copy_test_at IS NULL OR last_copy_test_at >= 0),
+	reported_at INTEGER NOT NULL CHECK (reported_at >= 0),
+	PRIMARY KEY (provider_id, dataset_id)
 );
 `
 
@@ -99,7 +129,8 @@ type Path struct {
 
 // Catalogue is a SQLite database of collections, datasets, files, and paths.
 type Catalogue struct {
-	database *sql.DB
+	database  *sql.DB
+	pollMutex sync.Mutex
 }
 
 // Open opens or creates the catalogue at path and applies the schema.
@@ -424,6 +455,32 @@ func scanDataset(row interface{ Scan(...any) error }) (Dataset, error) {
 	}
 	dataset.InfoHash = infoHash.String
 	return dataset, nil
+}
+
+// ActiveDatasets returns published datasets, ordered by info hash.
+func (c *Catalogue) ActiveDatasets(ctx context.Context) ([]Dataset, error) {
+	rows, err := c.database.QueryContext(ctx,
+		`SELECT id, collection_id, sequence, name, info_hash, size_bytes
+		 FROM datasets
+		 WHERE info_hash IS NOT NULL
+		 ORDER BY info_hash`)
+	if err != nil {
+		return nil, fmt.Errorf("query active datasets: %w", err)
+	}
+	defer rows.Close()
+
+	var datasets []Dataset
+	for rows.Next() {
+		dataset, err := scanDataset(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan active dataset: %w", err)
+		}
+		datasets = append(datasets, dataset)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read active datasets: %w", err)
+	}
+	return datasets, nil
 }
 
 // DatasetWithFile returns the first dataset that holds a file with the given hash.
