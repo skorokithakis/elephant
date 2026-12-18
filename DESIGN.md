@@ -18,7 +18,7 @@ The goal is distribution and preservation. Retrieval for end users is out of sco
 - **Provider**: The party that runs the Elephant client and donates disk space.
 - **Collection**: A named set of files the operator wants preserved (e.g. a library of books). A collection grows over time.
 - **Dataset**: A fixed group of files from one collection, distributed as one torrent. It is the unit the server assigns to providers. A dataset never changes after it is published.
-- **Size cap**: The largest total size a dataset can have. The operator sets it (starting value: 10 GB).
+- **Size cap**: The largest total size a dataset can have, including its escaped manifest and the bytes it stores. A single file whose content and manifest line exceed the cap becomes a dataset of its own. The operator sets it (starting value: 10 GB).
 - **File cap**: The largest number of files a dataset can have. The operator sets it (starting value: 10,000).
 - **Manifest**: A text file inside each dataset that maps file hashes to original file names.
 - **Index**: The list of every active dataset's ID and name. Every client keeps a copy.
@@ -72,14 +72,15 @@ There are two kinds of traffic.
 The operator runs `elephant ingest` with a directory and a collection name. The tool:
 
 1. Computes the SHA-256 hash of every file.
-2. Looks each hash up in the database. A file that an active dataset already holds is not packed again. Only its name is recorded.
-3. Packs the remaining files into datasets, each at most one size cap in total and one file cap in number. A single file larger than the size cap becomes a dataset of its own.
-4. Builds one torrent per dataset and records the dataset in the database.
-5. Places each dataset's files in the seed directory as hard links to the originals, so the operator does not store the data twice. The seed directory must therefore be on the same filesystem as the originals, and the originals must not be edited in place afterwards.
+2. Packs the files into datasets, each at most one size cap in total and one file cap in number. The size counts the stored content once per hash plus the escaped manifest lines. A single file whose content and manifest line together exceed the size cap becomes a dataset of its own.
+3. Builds one torrent per dataset and records the dataset in the database.
+4. Places each dataset's files in the seed directory, one directory per dataset. Every directory holds every file its manifest names. Where two datasets hold identical content, their files are hard links to the same inode, so the operator stores the bytes once. The seed directory must therefore be on the same filesystem as the originals, and the originals must not be edited in place afterwards.
 
-The operator runs the tool again whenever the collection has new files. Existing datasets stay as they are, and the new files go into new datasets.
+Ingest adds hard links only after a file has been hashed in full and never writes through an existing link. Incomplete work therefore never reaches a published dataset or another dataset's files.
 
-Deduplication happens here, once, on the operator's side. No two active datasets contain the same file, so clients never have to share files between datasets.
+The operator runs the tool again whenever the collection has new files. Existing datasets stay as they are, and paths they already record with the same hash are skipped. A new path goes into a new dataset, even when its content matches a file an older dataset holds: the new dataset contains those bytes too.
+
+Deduplication happens within a dataset: two paths with the same content share one file in the torrent and two lines in the manifest. Across datasets, each torrent carries its own copy of the bytes. The operator's seed directories share them through hard links, and a dataset never depends on another dataset for its content.
 
 The file cap keeps the .torrent file to about 1 MB, which is small enough to fetch from peers when the server is gone, and it limits the number of files on a provider's disk. A collection of very many small files reaches the file cap long before the size cap, and its datasets then hold little data each. The operator should pack such files into archives before ingest. Elephant does not do this.
 
@@ -100,7 +101,7 @@ For example, a file with hash `123456789abcdef…` is stored at `12/123456789abc
 123456789abcdef…  Charles Dickens/Great Expectations.pdf
 ```
 
-Two names with the same content are two lines with the same hash. A manifest can also name a file that an older dataset holds (step 2 above). Rebuilding that name then needs both torrents.
+Two names with the same content are two lines with the same hash, and the dataset holds those bytes once. A manifest names only files in its own dataset. Rebuilding a collection never needs another torrent.
 
 ### Dataset identity
 
@@ -214,9 +215,11 @@ After every start, the server makes no swaps for two poll intervals, because a s
 
 ### Capacity
 
-The total size of a wanted list never exceeds the space the client declared. The client checks this itself and refuses a list that is too large: it keeps its current state and reports again at the next poll.
+The total size of a wanted list never exceeds the space the client declared. Dataset sizes are logical: a dataset counts at full size even when a file is shared with another dataset by a hard link. The client checks this itself and refuses a list that is too large: it keeps its current state and reports again at the next poll.
 
-The space the provider allocates covers everything the client writes for that server: dataset data, .torrent files, the index, and the engine's own records. The client declares to the server only the part that is left for dataset data.
+The space the provider allocates covers everything the client writes for that server: dataset data, .torrent files, the index, the engine's own records, and the private copies and temporary files used before a download or repair becomes a shared link. The client declares to the server only the part that is left for dataset data.
+
+Logical sizes cover those temporary copies. Until a new dataset is verified and linked, its files occupy unshared space in full. A repair copy exists only for a file that is already linked in another dataset, and the logical total already counts that file twice. The quota therefore does not depend on which links exist.
 
 ## Client operation
 
@@ -227,9 +230,9 @@ On each response, the client:
 1. Checks the operator key. If it does not match, the client does nothing more with the response.
 2. Carries out every valid deletion order.
 3. Refuses the wanted list if it exceeds the allocated space.
-4. For each wanted dataset it does not have: downloads the .torrent file, checks it against the dataset ID, and starts the download into `<storage directory>/<dataset ID>/`.
+4. For each wanted dataset it does not have: downloads the .torrent file, checks it against the dataset ID, and starts the download into `<storage directory>/<dataset ID>/`. It writes private files and does not share them until the dataset is complete and verified (see [Hard links](#hard-links)).
 5. Marks every dataset it has that is no longer wanted. It keeps the data and keeps seeding it.
-6. Deletes marked datasets only when it needs the space for wanted ones, starting with the one that has been marked longest.
+6. Deletes marked datasets only when it needs the space for wanted ones, starting with the one that has been marked longest. It keeps the sum of all stored dataset sizes, marked ones included, within the declared space.
 
 A marked dataset that becomes wanted again is simply unmarked. Nothing is downloaded twice.
 
@@ -240,7 +243,19 @@ Two more rules protect the provider's disk:
 - The client creates its storage directory and puts a marker file in it. It refuses to use a directory that has content but no marker.
 - The only things it ever deletes are dataset directories inside that marked directory.
 
-Disks damage data silently, and a provider would otherwise report a damaged dataset as complete forever. The client therefore checks its data again in the background, every piece of every dataset about once in 30 days (starting value). It reports a dataset with a failed piece as incomplete and downloads that piece again.
+Disks damage data silently, and a provider would otherwise report a damaged dataset as complete forever. The client therefore checks its data again in the background, every piece of every dataset about once in 30 days (starting value). It reports a dataset with a failed piece as incomplete and downloads that piece again, following the repair rules below.
+
+### Hard links
+
+A file's path is its content hash, so identical content sits at the same relative path in every dataset that holds it. When a dataset starts, the client looks for each hash in its complete, verified local datasets. Before it requests any missing pieces, it copies verified local bytes into private files in the new dataset's staging directory and checks them against the torrent's piece hashes. The engine then asks peers only for pieces those files do not cover. After the whole dataset is downloaded and verified, the client replaces each file that matches another dataset with a hard link to that dataset's copy. The provider then stores the bytes once. Links never cross filesystems, so this works only within one storage directory. Each dataset stays complete when another dataset is deleted.
+
+Hard links change what repairs must do. BitTorrent v1 pieces can span file boundaries, and the same file falls on different piece boundaries in different datasets because each dataset lays out its files in its own order. A piece write can therefore touch more than one file, and writing through a linked path would change another dataset's data. The client therefore never downloads or repairs into a shared path:
+
+- A new download writes private files. It reuses verified local bytes by copying them into those private files before requesting missing pieces, and creates hard links only after the whole dataset is complete and verified.
+- Before a repair writes a piece, the client breaks the link on every file the piece covers by replacing that path with a private copy. Files with no shared link can be rewritten in place.
+- The client links identical files again only after the repaired dataset verifies, and only to another verified copy.
+
+Deleting a dataset removes its links. A file's blocks return to the disk only when the last link to it is removed, so deleting a dataset may free less than its full logical size.
 
 The client asks the router to open a port automatically (UPnP), so that providers on home connections can accept incoming peers where the router allows it.
 
@@ -252,16 +267,16 @@ The operator has three actions:
 - **Retire** a dataset. The server drops it from every wanted list. Clients keep it until they need the space.
 - **Delete** a dataset with a [deletion order](#deletion-orders). This also retires it. Clients delete it at their next poll.
 
-To take one file out of a published dataset, the operator retires the dataset, removes the file from the collection directory, and runs ingest again. The remaining files are no longer in an active dataset, so ingest packs them into a new one. Providers download that new dataset in full.
+To take one file out of a published dataset, the operator retires the dataset, removes the file from the collection directory, and runs ingest again. The remaining files are no longer in an active dataset, so ingest packs them into a new one. Providers add that new dataset as a separate torrent and reuse verified local bytes already on disk, so they request only the pieces they do not hold.
 
-Another collection can name a file that the retired dataset held (see [Ingest](#ingest), step 2). Such a file is in no active dataset until the operator runs ingest on that collection again. Retire therefore lists every collection that needs a new ingest.
+Retirement affects only the dataset and the collection that owns it. Other collections hold their own bytes for every file their manifests name, even when those bytes match files in the retired dataset. A provider may keep the retired dataset's links until it needs the space; bytes shared with an active dataset stay while that dataset remains.
 
 ## Server database
 
 The server stores:
 
 - Datasets: ID, collection, size, active or retired.
-- Files: hash, size, and the dataset that holds each one.
+- Files: hash, size, and the datasets that hold each one.
 - Names: the original names for each hash.
 - Clients: token, address and port, allocated space, last poll time, wanted list, reported progress, and the time of the last passed copy test for each dataset.
 - Deletion orders.
@@ -292,7 +307,7 @@ Everything needed to rebuild the collections is on the providers: the data, the 
 
 1. Get the `index` file from any provider. Elephant has no channel for this once the server is gone, so a provider has to publish it by other means.
 2. Download each dataset in the index with any BitTorrent client, using the magnet link `magnet:?xt=urn:btih:<dataset ID>`. The client finds peers through DHT and gets the torrent's description from them.
-3. Read each dataset's `manifest`. For every line, copy the file at `<hash[0:2]>/<hash>` to `<collection>/<path>`. The collection name comes from the torrent name. If the file is not in that dataset, it is at the same hash path in another one.
+3. Read each dataset's `manifest`. For every line, copy the file at `<hash[0:2]>/<hash>` to `<collection>/<path>`. The collection name comes from the torrent name. Every file a manifest names is in the same dataset, so one dataset can be restored on its own.
 4. Check each file: its SHA-256 hash must equal its file name.
 
 A planned command, `elephant rebuild`, does steps 3 and 4 over a directory of downloaded datasets. It is not part of the first version. A manifest is input from the network, so the command refuses any path that is absolute or contains `..`, and it never overwrites a file it has already written. On a filesystem that ignores case, two names that differ only by case therefore stop the rebuild with an error.
@@ -327,15 +342,15 @@ Two limits apply. Only datasets that still have a reachable copy can be recovere
 - **A swap replaces one dataset.** A client full of small datasets can lack the room for a large one even after a swap.
 - **Retirement is slow on provider disks.** A retired dataset stays on a provider until that provider needs the space. A deletion order is fast, but it reaches a provider only at its next poll, and a provider that never polls again keeps the data.
 - **Small caps mean many torrents.** 100 TB at a 10 GB cap is 10,000 torrents for the seed to serve. How the BitTorrent engine behaves at that count is untested. The way out is a web seed: an HTTP URL in the .torrent file from which clients download as from a web server, so that a plain file server can replace the seed. The URL is outside the part of the .torrent file that determines the dataset ID, so it can be added later without a change to any dataset. The client leaves the engine's web seed support on for that day.
-- **The seed directory and the originals share a filesystem.** Hard links do not cross filesystems.
-- **Large files.** A file larger than the size cap is one large dataset, and only a provider with that much space can hold it.
+- **Hard links constrain placement and forbid in-place writes.** The seed directory must be on the same filesystem as the originals, and provider deduplication works only within one storage directory. A write through a shared link changes every dataset that links the file, so ingest and the client never edit a linked file in place.
+- **Large files.** A file whose content plus its manifest line is larger than the size cap is one large dataset, and only a provider with that much space can hold it.
 - **Small clients.** A provider with less space than the smallest dataset stores nothing.
 - **No spread.** Nothing stops all copies of a dataset from being in one network or one country, and all collections have the same priority.
 
 ## Decisions and rejected alternatives
 
 - **Datasets under a size cap** instead of assigning parts of a large torrent. Assigning parts would make rarity, reports, and assignment all work per file.
-- **Immutable datasets that never overlap** instead of datasets that share files and are replaced by successors. Sharing needs one common directory on the client, a scan of every manifest, and a "delete anything not listed" step, which is the most dangerous code a client could have. The cost of this choice: changing a published dataset means a full download of its replacement.
+- **Self-contained immutable datasets** instead of datasets that share files across torrents and are replaced by successors. Sharing across torrents needs one common directory on the client, a scan of every manifest, and a "delete anything not listed" step, which is the most dangerous code a client could have. Identical bytes are reused only by hard links inside the operator's and provider's own directories, never by one torrent referring to another. The cost of this choice: a new dataset carries its own copy of content that older datasets also hold, and changing a published dataset publishes a replacement dataset. Providers copy verified local files into private staging and request only missing pieces for the replacement.
 - **Fewest assignments first** instead of a random pick with weight `1 / (assigned + 1)`, or an exact knapsack solution. The weight is too flat for a large archive. In a simulation of 10,000 datasets with 5 assignments each and 100 new ones, 1,000 weighted picks put about 50 on the new datasets and left about half of them with none. Fewest first puts about 500 there and brings every new dataset to 5. A slightly imperfect fill of the space costs little, so no knapsack.
 - **Tested copies for swaps only** instead of for the fill as well. A copy can be tested only hours after it is assigned, and until then every client that polled would receive the same dataset. Providers behind NAT are never tested, so the server would also keep making copies of data they already hold.
 - **A copy test over BitTorrent** instead of a separate challenge protocol. The client needs no extra code, and the server needs only the .torrent file. A challenge that hashes dataset bytes with a fresh value needs the dataset itself on every server replica, and a client can pass it by relay as well.
