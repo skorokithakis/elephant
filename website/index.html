@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Elephant</title>
-  <meta name="description" content="Volunteers donate disk space to preserve large digital archives, over BitTorrent.">
+  <meta name="description" content="Elephant spreads large collections across volunteer disks, so archives can preserve more and volunteers can help with the space they have.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -15,9 +15,9 @@
     <div class="wrap header-inner">
       <a class="brand" href="#top">Elephant</a>
       <nav class="site-nav" aria-label="Main">
-        <a href="#how-it-works">How it works</a>
         <a href="#operators">For operators</a>
         <a href="#volunteers">For volunteers</a>
+        <a href="#recovery">Recovery</a>
         <a class="nav-github" href="https://github.com/skorokithakis/elephant">GitHub</a>
       </nav>
     </div>
@@ -25,358 +25,155 @@
 
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="wrap hero-grid">
+      <div class="hero-inner">
         <div class="hero-copy">
-          <h1 id="hero-title">Elephant</h1>
-          <p class="lede">Volunteers donate disk space to preserve large digital archives, over BitTorrent.</p>
+          <h1 id="hero-title">
+            <span class="hero-line">Keep an archive</span>
+            <span class="hero-line">alive, <em>100 GB</em></span>
+            <span class="hero-line">at a time.</span>
+          </h1>
+          <p class="lede">A spare drive can help preserve a collection that matters. Elephant spreads large collections across volunteer disks, so small contributions add up.</p>
           <p class="hero-actions">
             <a class="button" href="https://github.com/skorokithakis/elephant">View Elephant on GitHub</a>
           </p>
         </div>
+
         <figure class="hero-art">
-          <svg viewBox="0 0 600 448" width="600" height="448" role="img" aria-labelledby="hero-art-title hero-art-desc" focusable="false">
-            <title id="hero-art-title">Elephant network</title>
-            <desc id="hero-art-desc">An operator server splits a collection into small dataset blocks. A volunteer laptop, desktop, and home server each hold a few blocks, connected by thin peer links.</desc>
+          <svg viewBox="0 0 620 700" role="img" aria-labelledby="hero-art-title hero-art-desc" focusable="false">
+            <title id="hero-art-title">An elephant printed from archive pages</title>
+            <desc id="hero-art-desc">A paper-white elephant stands against deep green. Newspaper columns and a halftone photograph are printed across its flank. Its trunk reaches toward a hard drive whose label carries the same halftone fragment as the page, with fanned newspaper sheets beside it.</desc>
 
-            <g class="art-stack">
-              <rect class="art-stack-muted" x="56" y="102" width="60" height="13" rx="3"></rect>
-              <rect class="art-stack-mid" x="52" y="93" width="60" height="13" rx="3"></rect>
-              <rect class="art-outline" x="48" y="84" width="60" height="13" rx="3"></rect>
-              <rect class="art-mark-line" x="56" y="89" width="28" height="2.5" rx="1.25"></rect>
-              <path class="art-link" d="M82 115 V154"></path>
+            <defs>
+              <pattern id="halftone-green" width="8" height="8" patternUnits="userSpaceOnUse">
+                <circle cx="4" cy="4" r="1.7" fill="#0d4c3b"/>
+              </pattern>
+              <pattern id="halftone-paper" width="8" height="8" patternUnits="userSpaceOnUse">
+                <circle cx="4" cy="4" r="1.7" fill="#f4f1e7"/>
+              </pattern>
+              <clipPath id="elephant-clip">
+                <ellipse cx="255" cy="300" rx="155" ry="128"/>
+                <ellipse cx="405" cy="265" rx="92" ry="101"/>
+              </clipPath>
+            </defs>
+
+            <g class="art-elephant">
+              <path d="M108 300 C74 340 72 400 88 455" fill="none" stroke="#f4f1e7" stroke-width="13" stroke-linecap="round"/>
+              <ellipse cx="88" cy="462" rx="9" ry="14" fill="#f4f1e7" transform="rotate(18 88 462)"/>
+
+              <rect x="155" y="360" width="54" height="138" rx="24" fill="#d7e4dc"/>
+              <rect x="330" y="370" width="50" height="122" rx="22" fill="#d7e4dc"/>
+              <rect x="128" y="365" width="58" height="142" rx="25" fill="#f4f1e7"/>
+              <rect x="300" y="380" width="54" height="120" rx="24" fill="#f4f1e7"/>
+
+              <ellipse cx="255" cy="300" rx="155" ry="128" fill="#f4f1e7"/>
+              <ellipse cx="405" cy="265" rx="92" ry="101" fill="#f4f1e7"/>
+
+              <g clip-path="url(#elephant-clip)">
+                <rect x="152" y="216" width="138" height="12" fill="#0d4c3b"/>
+                <path d="M152 240 H308" fill="none" stroke="#0d4c3b" stroke-width="2"/>
+                <g fill="none" stroke="#0d4c3b" stroke-width="4" stroke-linecap="round" opacity="0.62">
+                  <path d="M152 260 H224 M152 272 H216 M152 284 H224 M152 296 H205 M152 308 H220 M152 320 H210 M152 332 H222 M152 344 H204 M152 356 H218"/>
+                  <path d="M236 310 H252 M236 322 H252 M236 334 H248 M236 346 H252"/>
+                </g>
+                <rect x="236" y="250" width="86" height="48" fill="url(#halftone-green)"/>
+                <rect x="236" y="250" width="86" height="48" fill="none" stroke="#0d4c3b" stroke-width="2"/>
+
+                <rect x="262" y="304" width="86" height="58" fill="#0d4c3b"/>
+                <rect x="262" y="304" width="86" height="58" fill="url(#halftone-paper)"/>
+                <path d="M330 362 L348 362 L348 344 Z" fill="#f4f1e7"/>
+              </g>
+
+              <path d="M474 284 C530 310 560 390 526 448 C510 476 486 494 460 494" fill="none" stroke="#f4f1e7" stroke-width="54" stroke-linecap="round"/>
+              <path d="M496 326 C527 358 536 407 512 445 C500 464 482 477 464 481" fill="none" stroke="#0d4c3b" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+
+              <path d="M336 201 C362 174 410 180 422 220 C432 255 414 307 376 323 C352 332 334 312 334 282 C334 252 320 224 336 201 Z" fill="#0d4c3b"/>
+              <path d="M356 215 C380 202 400 216 402 242 C405 271 389 296 368 302" fill="none" stroke="#f4f1e7" stroke-width="4" stroke-linecap="round" opacity="0.6"/>
+              <circle cx="463" cy="238" r="6.5" fill="#0d4c3b"/>
+              <path d="M430 320 C470 343 505 355 535 360 C512 378 470 370 430 345 Z" fill="#f4f1e7" stroke="#0d4c3b" stroke-width="3" stroke-linejoin="round"/>
             </g>
 
-            <g class="art-server">
-              <rect class="art-outline" x="32" y="154" width="100" height="180" rx="6"></rect>
-              <path class="art-shelf" d="M32 199 H132 M32 244 H132 M32 289 H132"></path>
-              <rect class="art-bar-accent" x="46" y="173.5" width="34" height="6" rx="3"></rect>
-              <circle class="art-dot" cx="106" cy="176.5" r="2.2"></circle>
-              <circle class="art-dot" cx="118" cy="176.5" r="2.2"></circle>
-              <rect class="art-bar-soft" x="46" y="218.5" width="34" height="6" rx="3"></rect>
-              <circle class="art-dot" cx="106" cy="221.5" r="2.2"></circle>
-              <circle class="art-dot" cx="118" cy="221.5" r="2.2"></circle>
-              <rect class="art-bar-accent" x="46" y="263.5" width="34" height="6" rx="3"></rect>
-              <circle class="art-dot" cx="106" cy="266.5" r="2.2"></circle>
-              <circle class="art-dot" cx="118" cy="266.5" r="2.2"></circle>
-              <rect class="art-bar-soft" x="46" y="308.5" width="34" height="6" rx="3"></rect>
-              <circle class="art-dot" cx="106" cy="311.5" r="2.2"></circle>
-              <circle class="art-dot" cx="118" cy="311.5" r="2.2"></circle>
-            </g>
+            <path d="M354 360 C392 420 400 490 424 550" fill="none" stroke="#f4f1e7" stroke-width="3" stroke-linecap="round" stroke-dasharray="2 11" opacity="0.7"/>
 
-            <path class="art-split" d="M132 244 H154 M154 207 V269 M154 207 H178 M154 238 H178 M154 269 H178"></path>
-
-            <g class="art-grid">
-              <g transform="translate(178 196)">
-                <rect class="art-tile-line" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-line" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
+            <g class="art-papers">
+              <g transform="rotate(-8 150 590)">
+                <rect x="42" y="512" width="222" height="156" fill="#d7e4dc"/>
               </g>
-              <g transform="translate(209 196)">
-                <rect class="art-tile-accent" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-white" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
+              <g transform="rotate(-2 170 580)">
+                <rect x="64" y="500" width="224" height="158" fill="#e8e3d5"/>
+                <path d="M80 520 H260 M80 536 H236 M80 552 H260 M80 568 H244" fill="none" stroke="#0d4c3b" stroke-width="3" opacity="0.35"/>
               </g>
-              <g transform="translate(240 196)">
-                <rect class="art-tile-line" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-line" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(271 196)">
-                <rect class="art-tile-soft" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-accent" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-
-              <g transform="translate(178 227)">
-                <rect class="art-tile-soft" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-accent" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(209 227)">
-                <rect class="art-tile-line" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-line" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(240 227)">
-                <rect class="art-tile-accent" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-white" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(271 227)">
-                <rect class="art-tile-line" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-line" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-
-              <g transform="translate(178 258)">
-                <rect class="art-tile-line" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-line" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(209 258)">
-                <rect class="art-tile-soft" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-accent" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(240 258)">
-                <rect class="art-tile-line" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-line" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
-              </g>
-              <g transform="translate(271 258)">
-                <rect class="art-tile-accent" width="22" height="22" rx="4"></rect>
-                <rect class="art-mark-white" x="5" y="9.5" width="12" height="3" rx="1.5"></rect>
+              <g transform="rotate(4 200 574)">
+                <rect x="84" y="492" width="230" height="164" fill="#f4f1e7"/>
+                <rect x="100" y="508" width="114" height="12" fill="#0d4c3b"/>
+                <path d="M100 532 H300" fill="none" stroke="#0d4c3b" stroke-width="2"/>
+                <g fill="none" stroke="#0d4c3b" stroke-width="4" stroke-linecap="round" opacity="0.58">
+                  <path d="M100 548 H190 M100 560 H182 M100 572 H190 M100 584 H176 M100 596 H188 M100 608 H184 M100 620 H190 M100 632 H172"/>
+                </g>
+                <rect x="206" y="548" width="86" height="54" fill="url(#halftone-green)"/>
+                <rect x="206" y="548" width="86" height="54" fill="none" stroke="#0d4c3b" stroke-width="2"/>
+                <path d="M206 614 H292 M206 626 H276" fill="none" stroke="#0d4c3b" stroke-width="4" stroke-linecap="round" opacity="0.58"/>
+                <path d="M96 496 V506 M91 501 H101 M298 638 V648 M293 643 H303" fill="none" stroke="#0d4c3b" stroke-width="2"/>
               </g>
             </g>
 
-            <g class="art-links">
-              <path class="art-link" d="M293 207 C322 174 352 124 404 102"></path>
-              <path class="art-link" d="M293 238 H416"></path>
-              <path class="art-link" d="M293 269 C330 318 368 360 420 382"></path>
-              <path class="art-peer" d="M520 143 C538 160 542 186 535 208"></path>
-              <path class="art-peer" d="M535 288 C535 318 494 322 464 348"></path>
-              <path class="art-peer" d="M524 149 C582 222 580 366 484 408"></path>
-            </g>
-
-            <g class="art-laptop">
-              <rect class="art-outline" x="404" y="68" width="104" height="68" rx="5"></rect>
-              <g transform="translate(422 93)">
-                <rect class="art-tile-accent" width="18" height="18" rx="3.5"></rect>
-                <rect class="art-mark-white" x="4" y="7.5" width="10" height="2.5" rx="1.25"></rect>
+            <g class="art-drive" transform="rotate(-2 455 585)">
+              <rect x="348" y="522" width="218" height="134" rx="18" fill="#10231b"/>
+              <rect x="356" y="530" width="202" height="118" rx="12" fill="none" stroke="#2c5d4d" stroke-width="2"/>
+              <rect x="366" y="540" width="112" height="98" rx="4" fill="#f4f1e7"/>
+              <g class="fragment-label">
+                <rect x="384" y="552" width="86" height="58" fill="#0d4c3b"/>
+                <rect x="384" y="552" width="86" height="58" fill="url(#halftone-paper)"/>
+                <path d="M452 610 L470 610 L470 592 Z" fill="#f4f1e7"/>
               </g>
-              <g transform="translate(447 93)">
-                <rect class="art-tile-line" width="18" height="18" rx="3.5"></rect>
-                <rect class="art-mark-line" x="4" y="7.5" width="10" height="2.5" rx="1.25"></rect>
-              </g>
-              <g transform="translate(472 93)">
-                <rect class="art-tile-soft" width="18" height="18" rx="3.5"></rect>
-                <rect class="art-mark-accent" x="4" y="7.5" width="10" height="2.5" rx="1.25"></rect>
-              </g>
-              <path class="art-laptop-base" d="M396 136 H516 L530 149 H382 Z"></path>
-            </g>
-
-            <g class="art-desktop">
-              <rect class="art-outline" x="416" y="208" width="92" height="62" rx="5"></rect>
-              <g transform="translate(432 231)">
-                <rect class="art-tile-accent" width="16" height="16" rx="3"></rect>
-                <rect class="art-mark-white" x="3.5" y="6.75" width="9" height="2.5" rx="1.25"></rect>
-              </g>
-              <g transform="translate(454 231)">
-                <rect class="art-tile-soft" width="16" height="16" rx="3"></rect>
-                <rect class="art-mark-accent" x="3.5" y="6.75" width="9" height="2.5" rx="1.25"></rect>
-              </g>
-              <g transform="translate(476 231)">
-                <rect class="art-tile-line" width="16" height="16" rx="3"></rect>
-                <rect class="art-mark-line" x="3.5" y="6.75" width="9" height="2.5" rx="1.25"></rect>
-              </g>
-              <path class="art-line" d="M462 270 V288"></path>
-              <path class="art-line" d="M438 289 H486"></path>
-              <rect class="art-outline" x="520" y="208" width="30" height="80" rx="4"></rect>
-              <rect class="art-slot" x="527" y="222" width="16" height="5" rx="2.5"></rect>
-              <rect class="art-slot" x="527" y="233" width="16" height="5" rx="2.5"></rect>
-              <circle class="art-dot-accent" cx="535" cy="274" r="2.5"></circle>
-            </g>
-
-            <g class="art-home-server">
-              <rect class="art-outline" x="420" y="348" width="64" height="76" rx="5"></rect>
-              <rect class="art-slot-bay" x="430" y="358" width="44" height="17" rx="3"></rect>
-              <rect class="art-tile-accent" x="434" y="361" width="11" height="11" rx="2.5"></rect>
-              <rect class="art-mark-white" x="436.5" y="365.25" width="6" height="1.5" rx="0.75"></rect>
-              <rect class="art-bay-line" x="450" y="365.25" width="13" height="2.5" rx="1.25"></rect>
-              <circle class="art-bay-dot" cx="469" cy="366.5" r="1.3"></circle>
-              <rect class="art-slot-bay" x="430" y="379" width="44" height="17" rx="3"></rect>
-              <rect class="art-tile-soft" x="434" y="382" width="11" height="11" rx="2.5"></rect>
-              <rect class="art-mark-accent" x="436.5" y="386.25" width="6" height="1.5" rx="0.75"></rect>
-              <rect class="art-bay-line" x="450" y="386.25" width="13" height="2.5" rx="1.25"></rect>
-              <circle class="art-bay-dot" cx="469" cy="387.5" r="1.3"></circle>
-              <rect class="art-slot-bay" x="430" y="400" width="44" height="17" rx="3"></rect>
-              <rect class="art-tile-line" x="434" y="403" width="11" height="11" rx="2.5"></rect>
-              <rect class="art-mark-line" x="436.5" y="407.25" width="6" height="1.5" rx="0.75"></rect>
-              <rect class="art-bay-line" x="450" y="407.25" width="13" height="2.5" rx="1.25"></rect>
-              <circle class="art-bay-dot" cx="469" cy="408.5" r="1.3"></circle>
+              <path d="M384 622 H452 M384 632 H438" fill="none" stroke="#0d4c3b" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+              <rect x="500" y="550" width="50" height="8" rx="4" fill="#2c5d4d"/>
+              <rect x="500" y="566" width="50" height="8" rx="4" fill="#2c5d4d"/>
+              <rect x="500" y="582" width="50" height="8" rx="4" fill="#2c5d4d"/>
+              <circle cx="525" cy="620" r="8" fill="#0d4c3b"/>
             </g>
           </svg>
         </figure>
       </div>
     </section>
 
-    <section id="how-it-works" class="section section--tinted section--how" aria-labelledby="how-title">
-      <div class="wrap">
-        <h2 id="how-title">How it works</h2>
-        <ol class="steps">
-          <li class="step">
-            <span class="step-number" aria-hidden="true">1</span>
-            <div class="step-body">
-              <span class="step-glyph" aria-hidden="true">
-                <svg viewBox="0 0 40 40" width="40" height="40" focusable="false">
-                  <path class="glyph-stroke" d="M8 22 V31 a2 2 0 0 0 2 2 H30 a2 2 0 0 0 2-2 V22"></path>
-                  <path class="glyph-accent-stroke" d="M20 7 V23 M14 17 L20 23 L26 17"></path>
-                </svg>
-              </span>
-              <h3>Ingest the collection</h3>
-              <p>Every file is hashed with SHA-256.</p>
-            </div>
-          </li>
-          <li class="step">
-            <span class="step-number" aria-hidden="true">2</span>
-            <div class="step-body">
-              <span class="step-glyph" aria-hidden="true">
-                <svg viewBox="0 0 40 40" width="40" height="40" focusable="false">
-                  <rect class="glyph-tile-fill" x="8" y="8" width="10" height="10" rx="2"></rect>
-                  <rect class="glyph-stroke" x="22" y="8" width="10" height="10" rx="2"></rect>
-                  <rect class="glyph-stroke" x="8" y="22" width="10" height="10" rx="2"></rect>
-                  <rect class="glyph-stroke" x="22" y="22" width="10" height="10" rx="2"></rect>
-                </svg>
-              </span>
-              <h3>Cut into datasets</h3>
-              <p>A few gigabytes each, one torrent each.</p>
-            </div>
-          </li>
-          <li class="step">
-            <span class="step-number" aria-hidden="true">3</span>
-            <div class="step-body">
-              <span class="step-glyph" aria-hidden="true">
-                <svg viewBox="0 0 40 40" width="40" height="40" focusable="false">
-                  <rect class="glyph-stroke" x="4" y="15" width="10" height="10" rx="2"></rect>
-                  <path class="glyph-stroke" d="M14 20 H20 M20 9 V31 M20 9 H26 M20 20 H26 M20 31 H26"></path>
-                  <rect class="glyph-tile-fill" x="26" y="4" width="10" height="10" rx="2"></rect>
-                  <rect class="glyph-stroke" x="26" y="15" width="10" height="10" rx="2"></rect>
-                  <rect class="glyph-stroke" x="26" y="26" width="10" height="10" rx="2"></rect>
-                </svg>
-              </span>
-              <h3>Assign rarest first</h3>
-              <p>The server hands out datasets with the fewest copies.</p>
-            </div>
-          </li>
-          <li class="step">
-            <span class="step-number" aria-hidden="true">4</span>
-            <div class="step-body">
-              <span class="step-glyph" aria-hidden="true">
-                <svg viewBox="0 0 40 40" width="40" height="40" focusable="false">
-                  <rect class="glyph-stroke" x="5" y="12" width="10" height="16" rx="2"></rect>
-                  <rect class="glyph-stroke" x="25" y="12" width="10" height="16" rx="2"></rect>
-                  <path class="glyph-accent-stroke" d="M16 16 H25 M22 13 L25 16 L22 19"></path>
-                  <path class="glyph-accent-stroke" d="M24 24 H15 M18 21 L15 24 L18 27"></path>
-                </svg>
-              </span>
-              <h3>Download and seed</h3>
-              <p>Volunteers share over BitTorrent.</p>
-            </div>
-          </li>
-        </ol>
-        <div class="how-copy">
-          <p>Every collection is cut into datasets of a few gigabytes. Each dataset is one torrent and never changes after it is published.</p>
-          <p>The server decides which datasets each volunteer stores and sends rare ones out first. Data moves between the operator's seed and the volunteers, and between volunteers, as ordinary BitTorrent peers.</p>
+    <section id="operators" class="section section--operators" aria-labelledby="operators-title">
+      <div class="wrap split-layout">
+        <p class="audience-label">For archive operators</p>
+        <div class="section-copy">
+          <h2 id="operators-title">Give rare material more copies.</h2>
+          <p class="example">Say your newspaper archive holds several terabytes of scans. A volunteer with 100 GB to spare can keep copies of some issues.</p>
+          <p class="body-copy">Elephant divides your collection into bundles, usually a few gigabytes each. It favors bundles with fewer volunteers assigned. Volunteers share copies directly over BitTorrent, so your server doesn't have to send every copy. You don't coordinate volunteers by hand.</p>
         </div>
       </div>
     </section>
 
-    <section id="operators" class="section" aria-labelledby="operators-title">
-      <div class="wrap">
-        <h2 id="operators-title">For archive operators</h2>
-        <p class="lead">Archives such as archive.org hold collections measured in terabytes. Elephant gives you central control over what is stored where, and a volunteer with 100 GB can help hold a multi-terabyte collection.</p>
-        <div class="points">
-          <div class="point">
-            <h3>Central control</h3>
-            <p>The server assigns every dataset to a volunteer. Clients only download, keep, and seed what the server asks for.</p>
-          </div>
-          <div class="point">
-            <h3>Small datasets</h3>
-            <p>Collections are cut into datasets of a few gigabytes, sized so a volunteer can hold several. The operator sets the size cap.</p>
-          </div>
-          <div class="point">
-            <h3>Rarest data first</h3>
-            <p>The server assigns the datasets with the fewest assignments first.</p>
-          </div>
-          <div class="point">
-            <h3>New content on a full network</h3>
-            <p>When every volunteer disk is full, swaps can make room for new material: the server can replace a commonly held dataset with a rarer one.</p>
-          </div>
-          <div class="point">
-            <h3>Spot checks</h3>
-            <p>The server fetches one random piece from a volunteer over BitTorrent and checks it against the hash in the .torrent file. That makes false claims costly.</p>
-          </div>
-          <div class="point">
-            <h3>Deletion needs a signed order</h3>
-            <p>Deletion orders are signed with the operator's private key, which never lives on the server. A compromised server cannot order deletion, but it can fill a disk with new assignments.</p>
-          </div>
-          <div class="point">
-            <h3>Each dataset stands alone</h3>
-            <p>Every dataset holds all the files its manifest names, so it can be restored without any other torrent. Identical files are stored once on your disks through hard links.</p>
-          </div>
-          <div class="point">
-            <h3>Nothing else for volunteers to run</h3>
-            <p>Each volunteer runs one program. There is no tracker, database, or other service for them to manage.</p>
-          </div>
+    <section id="volunteers" class="section section--volunteers" aria-labelledby="volunteers-title">
+      <div class="wrap volunteer-layout">
+        <div class="volunteer-heading">
+          <p class="audience-label">For volunteers</p>
+          <h2 id="volunteers-title">Protect something you value.</h2>
+        </div>
+        <div class="volunteer-copy">
+          <p class="body-copy body-copy--lead">Choose an archive you trust and give it some disk space. Cap the space and bandwidth it can use, and let Elephant handle the transfers in the background.</p>
+          <p class="body-copy">The client stores and uploads what the archive selects, and only touches its own folder. Your IP address is visible to peers and the tracker, as with any torrent; use a VPN if that matters.</p>
         </div>
       </div>
     </section>
 
-    <section id="volunteers" class="section section--tinted" aria-labelledby="volunteers-title">
-      <div class="wrap">
-        <h2 id="volunteers-title">For volunteers</h2>
-        <p class="lead">One program, set once. Donate as much disk space as you like, and the client runs unattended.</p>
-        <div class="points">
-          <div class="point">
-            <h3>Simple configuration</h3>
-            <p>Give the client a server URL, a storage directory, and a space limit. After that it needs no attention.</p>
-          </div>
-          <div class="point">
-            <h3>Confined to its own directory</h3>
-            <p>The client creates a storage directory with a marker file and refuses to use a directory that has content but no marker. It only ever deletes dataset directories inside that marked directory.</p>
-          </div>
-          <div class="point">
-            <h3>Careful deletion</h3>
-            <p>Data is deleted only when the client needs the space for a new dataset, or when the operator has signed a deletion order. A compromised server can fill your disk with new assignments, but it cannot order deletion.</p>
-          </div>
-          <div class="point">
-            <h3>Your rate limits</h3>
-            <p>Upload and download rate limits are set in the client's configuration.</p>
-          </div>
-          <div class="point">
-            <h3>Automatic port opening</h3>
-            <p>The client asks your router to open a port using UPnP, where the router allows it, so peers on home connections can connect to you.</p>
-          </div>
-          <div class="point">
-            <h3>Background checks</h3>
-            <p>Every piece of every dataset is checked again in the background about every 30 days by default. If a piece fails, the client reports the dataset as incomplete and downloads that piece again.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="outlives" class="section" aria-labelledby="outlives-title">
-      <div class="wrap">
-        <h2 id="outlives-title">The archive outlives the operator</h2>
-        <p class="section-intro">The data, the file names, and the map of every dataset live on the volunteers' disks. Nothing has to be saved from the operator in advance.</p>
-        <div class="rows">
-          <div class="row">
-            <h3>Every volunteer holds the index</h3>
-            <p>The index lists the ID and name of every active dataset, and every client keeps a copy. Once the operator is gone, a volunteer shares their copy by other means.</p>
-          </div>
-          <div class="row">
-            <h3>Every dataset carries its manifest</h3>
-            <p>Inside a torrent, files are stored by content hash. The manifest maps each SHA-256 hash to its original name and path, so files can be restored to their original layout.</p>
-          </div>
-          <div class="row">
-            <h3>Rebuild with any BitTorrent client</h3>
-            <p>Any BitTorrent client with DHT can fetch a dataset from its ID. Download the datasets in the index, read each one's manifest, copy files back to their names, and check each file's SHA-256 hash.</p>
-          </div>
-        </div>
-        <p class="note">Any dataset that still has a reachable copy can be rebuilt, and a volunteer's index is only as recent as its last poll.</p>
-      </div>
-    </section>
-
-    <section id="know" class="section" aria-labelledby="know-title">
-      <div class="wrap">
-        <h2 id="know-title">What you should know</h2>
-        <div class="rows">
-          <div class="row">
-            <h3>You trust the operator you connect to</h3>
-            <p>The client stores and uploads whatever the operator selects, from your IP address. Pick operators you trust.</p>
-          </div>
-          <div class="row">
-            <h3>Your IP address is visible</h3>
-            <p>BitTorrent peers and the tracker see your IP address, as with any torrent. Put the client behind a VPN if that matters to you.</p>
-          </div>
-        </div>
+    <section id="recovery" class="section section--recovery" aria-labelledby="recovery-title">
+      <div class="wrap recovery-layout">
+        <h2 id="recovery-title">If an operator disappears</h2>
+        <p class="body-copy">Every volunteer keeps a list of bundles. A volunteer can share that list separately, and peers can supply any surviving bundles over BitTorrent. The list may miss bundles added since that volunteer last connected. Each bundle carries its original file names. Recovery is possible only if reachable copies survive.</p>
       </div>
     </section>
 
     <section class="final-cta" aria-labelledby="cta-title">
-      <div class="wrap">
+      <div class="wrap final-cta-inner">
         <h2 id="cta-title">Run an archive or donate disk space</h2>
-        <p>The source and issue tracker are on GitHub.</p>
-        <a class="button" href="https://github.com/skorokithakis/elephant">View Elephant on GitHub</a>
+        <div class="final-cta-copy">
+          <p>The source and issue tracker are on GitHub.</p>
+          <a class="button button--inverse" href="https://github.com/skorokithakis/elephant">View Elephant on GitHub</a>
+        </div>
       </div>
     </section>
   </main>
