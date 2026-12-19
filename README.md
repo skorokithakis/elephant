@@ -4,7 +4,7 @@ Elephant splits operator collections into immutable datasets and publishes publi
 
 ## Build and install
 
-Go 1.24.4 or newer is needed. Build the single binary from the repository root:
+Go 1.26.0 or newer is needed. Build the single binary from the repository root:
 
 ```sh
 go build -o elephant ./cmd/elephant
