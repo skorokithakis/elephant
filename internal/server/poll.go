@@ -29,6 +29,8 @@ const (
 type pollRequest struct {
 	Token          *string                `json:"token"`
 	AllocatedBytes *int64                 `json:"allocated_bytes"`
+	MetadataBytes  json.RawMessage        `json:"metadata_bytes"`
+	IndexHash      json.RawMessage        `json:"index_hash"`
 	Port           *int                   `json:"port"`
 	Datasets       *[]pollReportedDataset `json:"datasets"`
 }
@@ -55,6 +57,8 @@ type pollResponse struct {
 type validatedPollRequest struct {
 	Token          string
 	AllocatedBytes int64
+	MetadataBytes  *int64
+	IndexHash      *string
 	Port           int
 	Report         []catalogue.ProviderDatasetReport
 	ReportedWanted []int64
@@ -116,14 +120,25 @@ func (s *Server) processPoll(request *http.Request, payload pollRequest) (pollRe
 		randomIntN = mathrand.IntN
 	}
 	tokenHash := sha256.Sum256([]byte(validated.Token))
+	tokenHashText := hex.EncodeToString(tokenHash[:])
+	indexHash := snapshot.IndexHash()
+	indexCopies := metadataStagingCopies
+	if validated.MetadataBytes != nil && validated.IndexHash != nil && *validated.IndexHash == indexHash {
+		indexCopies = 1
+	}
 	if s.beforePollTransaction != nil {
 		s.beforePollTransaction()
 	}
+	cachedDatasetIDs := make([]int64, len(validated.Report))
+	for index, report := range validated.Report {
+		cachedDatasetIDs[index] = report.DatasetID
+	}
 	wantedIDs, err := s.catalogue.ProcessPoll(request.Context(), catalogue.ProviderPollParams{
-		TokenHash:      hex.EncodeToString(tokenHash[:]),
+		TokenHash:      tokenHashText,
 		Address:        address,
 		Port:           validated.Port,
 		AllocatedBytes: validated.AllocatedBytes,
+		MetadataBytes:  validated.MetadataBytes,
 		Now:            now,
 		LiveSince:      now - pollLivenessSeconds,
 		Report:         validated.Report,
@@ -136,12 +151,15 @@ func (s *Server) processPoll(request *http.Request, payload pollRequest) (pollRe
 			}
 		}
 		return assignDatasets(assignmentInput{
-			Datasets:       assignments,
-			AllocatedBytes: state.AllocatedBytes,
-			Current:        current,
-			NewProvider:    state.Created,
-			ReportedWanted: state.ReportedWanted,
-			Counts:         state.AssignmentCounts,
+			Datasets:         assignments,
+			AllocatedBytes:   state.AllocatedBytes,
+			Current:          current,
+			NewProvider:      state.Created,
+			ReportedWanted:   state.ReportedWanted,
+			Counts:           state.AssignmentCounts,
+			MetadataBudget:   state.MetadataBytes,
+			MetadataOverhead: metadataOverheadBytes(snapshot, indexCopies),
+			CachedDatasetIDs: cachedDatasetIDs,
 		}, randomIntN), nil
 	})
 	if err != nil {
@@ -198,6 +216,34 @@ func validatePollRequest(payload pollRequest, snapshot *published.Snapshot) (val
 	if allocatedBytes < 0 {
 		return validatedPollRequest{}, errors.New("allocated bytes is negative")
 	}
+	var metadataBytes *int64
+	if len(payload.MetadataBytes) > 0 {
+		if string(payload.MetadataBytes) == "null" {
+			return validatedPollRequest{}, errors.New("metadata bytes is null")
+		}
+		var value int64
+		if err := json.Unmarshal(payload.MetadataBytes, &value); err != nil {
+			return validatedPollRequest{}, errors.New("metadata bytes is invalid")
+		}
+		if value < 0 {
+			return validatedPollRequest{}, errors.New("metadata bytes is negative")
+		}
+		metadataBytes = &value
+	}
+	var indexHash *string
+	if len(payload.IndexHash) > 0 {
+		if string(payload.IndexHash) == "null" {
+			return validatedPollRequest{}, errors.New("index hash is null")
+		}
+		var value string
+		if err := json.Unmarshal(payload.IndexHash, &value); err != nil {
+			return validatedPollRequest{}, errors.New("index hash is invalid")
+		}
+		if value != "" && !validIndexHash(value) {
+			return validatedPollRequest{}, errors.New("index hash is invalid")
+		}
+		indexHash = &value
+	}
 	if port <= 0 || port > 65535 {
 		return validatedPollRequest{}, errors.New("port is out of range")
 	}
@@ -235,6 +281,8 @@ func validatePollRequest(payload pollRequest, snapshot *published.Snapshot) (val
 	return validatedPollRequest{
 		Token:          token,
 		AllocatedBytes: allocatedBytes,
+		MetadataBytes:  metadataBytes,
+		IndexHash:      indexHash,
 		Port:           port,
 		Report:         report,
 		ReportedWanted: reportedWanted,
@@ -250,9 +298,10 @@ func assignmentDatasetsFromSnapshot(snapshot *published.Snapshot, failedInfoHash
 	for index, dataset := range snapshot.Datasets() {
 		_, unavailable := failed[dataset.InfoHash]
 		datasets[index] = assignmentDataset{
-			ID:          dataset.ID,
-			SizeBytes:   dataset.SizeBytes,
-			Unavailable: unavailable,
+			ID:            dataset.ID,
+			SizeBytes:     dataset.SizeBytes,
+			MetadataBytes: datasetMetadataBytes(dataset),
+			Unavailable:   unavailable || !dataset.TorrentAvailable,
 		}
 	}
 	return datasets
@@ -270,6 +319,19 @@ func requestAddress(request *http.Request) (string, error) {
 		return "", fmt.Errorf("invalid remote address %q", host)
 	}
 	return address.String(), nil
+}
+
+func validIndexHash(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		character := value[index]
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func pollIntervalSeconds(interval time.Duration) int64 {

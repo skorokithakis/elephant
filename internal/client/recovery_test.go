@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -151,7 +152,17 @@ func waitForDatasetInstalled(t *testing.T, torrentInstance *torrent.Torrent, dat
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s was not fully installed", description)
+			entries := make([]string, 0)
+			_ = filepath.WalkDir(datasetDir, func(path string, entry os.DirEntry, err error) error {
+				if err == nil {
+					entries = append(entries, fmt.Sprintf("%s/%s", path, entry.Type()))
+				}
+				return nil
+			})
+			t.Fatalf("%s was not fully installed: bytes=%d/%d info=%v seeding=%v runs=%s stats=%+v entries=%v",
+				description, torrentInstance.BytesCompleted(), dataset.info.TotalLength(),
+				torrentInstance.Info() != nil, torrentInstance.Seeding(), torrentInstance.PieceStateRuns(),
+				torrentInstance.Stats(), entries)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

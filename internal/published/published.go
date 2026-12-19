@@ -17,10 +17,17 @@ import (
 
 // Dataset is one active dataset in the published snapshot.
 type Dataset struct {
-	ID        int64
-	InfoHash  string
-	Name      string
-	SizeBytes int64
+	ID               int64
+	InfoHash         string
+	Name             string
+	SizeBytes        int64
+	TorrentSizeBytes int64
+	TorrentAvailable bool
+}
+
+type torrentFile struct {
+	size      int64
+	available bool
 }
 
 // Snapshot is an immutable view of the active datasets and their index.
@@ -57,13 +64,29 @@ func (s *Snapshot) IndexHash() string {
 // Store refreshes and shares the active dataset snapshot.
 type Store struct {
 	catalogue    *catalogue.Catalogue
+	torrentDir   string
 	refreshMutex sync.Mutex
+	torrentCache map[int64]torrentCacheEntry
 	current      atomic.Pointer[Snapshot]
 }
 
 // NewStore creates a store with an empty snapshot. Call Refresh to load datasets.
 func NewStore(store *catalogue.Catalogue) *Store {
-	publishedStore := &Store{catalogue: store}
+	return newStore(store, "")
+}
+
+// NewStoreWithTorrentDirectory creates a store that records the size of each dataset's
+// stored torrent file for metadata budgeting.
+func NewStoreWithTorrentDirectory(store *catalogue.Catalogue, torrentDir string) *Store {
+	return newStore(store, torrentDir)
+}
+
+func newStore(store *catalogue.Catalogue, torrentDir string) *Store {
+	publishedStore := &Store{
+		catalogue:    store,
+		torrentDir:   torrentDir,
+		torrentCache: make(map[int64]torrentCacheEntry),
+	}
 	emptyHash := sha256.Sum256(nil)
 	publishedStore.current.Store(&Snapshot{
 		datasetsByInfoHash: make(map[string]Dataset),
@@ -86,7 +109,12 @@ func (s *Store) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snapshot, err := newSnapshot(datasets)
+	refs := make([]torrentRef, len(datasets))
+	for index, dataset := range datasets {
+		refs[index] = torrentRef{ID: dataset.ID, InfoHash: dataset.InfoHash, Name: dataset.Name}
+	}
+	torrentFiles := s.loadTorrentFiles(refs)
+	snapshot, err := newSnapshot(datasets, torrentFiles)
 	if err != nil {
 		return err
 	}
@@ -94,7 +122,7 @@ func (s *Store) Refresh(ctx context.Context) error {
 	return nil
 }
 
-func newSnapshot(catalogueDatasets []catalogue.Dataset) (*Snapshot, error) {
+func newSnapshot(catalogueDatasets []catalogue.Dataset, torrentFiles []torrentFile) (*Snapshot, error) {
 	datasets := make([]Dataset, len(catalogueDatasets))
 	for index, catalogueDataset := range catalogueDatasets {
 		if !validInfoHash(catalogueDataset.InfoHash) {
@@ -108,6 +136,10 @@ func newSnapshot(catalogueDatasets []catalogue.Dataset) (*Snapshot, error) {
 			InfoHash:  catalogueDataset.InfoHash,
 			Name:      catalogueDataset.Name,
 			SizeBytes: catalogueDataset.SizeBytes,
+		}
+		if torrentFiles != nil {
+			datasets[index].TorrentSizeBytes = torrentFiles[index].size
+			datasets[index].TorrentAvailable = torrentFiles[index].available
 		}
 	}
 	sort.Slice(datasets, func(left, right int) bool {

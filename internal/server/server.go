@@ -2,7 +2,6 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"errors"
@@ -11,12 +10,9 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
-
-	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/skorokithakis/elephant/internal/catalogue"
 	"github.com/skorokithakis/elephant/internal/published"
@@ -65,7 +61,7 @@ func New(options Options) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	publishedStore := published.NewStore(store)
+	publishedStore := published.NewStoreWithTorrentDirectory(store, options.TorrentDir)
 	if err := publishedStore.Refresh(context.Background()); err != nil {
 		store.Close()
 		return nil, err
@@ -216,20 +212,9 @@ func (s *Server) handleTorrent(writer http.ResponseWriter, request *http.Request
 }
 
 func (s *Server) validatedTorrent(dataset published.Dataset) ([]byte, error) {
-	torrentPath := filepath.Join(s.options.TorrentDir, dataset.Name+".torrent")
-	torrent, err := os.ReadFile(torrentPath)
+	torrent, _, err := published.ReadTorrentFile(s.options.TorrentDir, dataset)
 	if err != nil {
-		return nil, fmt.Errorf("read torrent %s: %w", torrentPath, err)
-	}
-	metaInfo, err := metainfo.Load(bytes.NewReader(torrent))
-	if err != nil {
-		return nil, fmt.Errorf("parse torrent %s: %w", torrentPath, err)
-	}
-	if len(metaInfo.InfoBytes) == 0 {
-		return nil, fmt.Errorf("torrent %s has no info dictionary", torrentPath)
-	}
-	if metaInfo.HashInfoBytes().HexString() != dataset.InfoHash {
-		return nil, fmt.Errorf("torrent %s info hash does not match dataset %s", torrentPath, dataset.InfoHash)
+		return nil, err
 	}
 	return torrent, nil
 }

@@ -94,7 +94,7 @@ The server requires an existing catalogue, seed directory, and torrent directory
 
 ### Discovered datasets
 
-A background refresh runs once per second. It reloads the active dataset list from the catalogue, builds a new immutable index snapshot, and adds newly ingested datasets to the seeder. The HTTP handlers read that shared snapshot, so polls, index downloads, and seeding use the same active set without reloading the catalogue on every request. Poll snapshot selection and assignment run under a shared lock that the refresh also takes, so a refresh can't swap the snapshot in the middle of a poll.
+A background refresh runs once per second. It reloads the active dataset list from the catalogue, revalidates changed torrent metadata, builds a new immutable index snapshot, and adds newly ingested datasets to the seeder. The HTTP handlers read that shared snapshot, so polls, index downloads, metadata budgeting, assignment, and seeding use the same active set without reloading the catalogue or scanning torrent files on every request. Poll snapshot selection and assignment run under a shared lock that the refresh also takes, so a refresh can't swap the snapshot in the middle of a poll.
 
 Active datasets are catalogue rows with a non-null `info_hash`, ordered by info hash. There is no retired state yet.
 
@@ -104,7 +104,7 @@ The server embeds an anacrolix/torrent client. It listens on `-bittorrent-listen
 
 Seed storage is read-only. The client hashes pieces through that storage when it adds a torrent, so same-size corruption leaves a piece incomplete and it isn't served. The server never writes, repairs, or creates files in the seed directory. Torrent files are checked against the dataset name and info hash before they are added.
 
-A torrent add failure doesn't stop healthy torrents from starting. The failed dataset stays in the index and is retried on every refresh. It's excluded from new assignments until it starts, including a new provider's reported wanted list, and existing assignments to it stay sticky.
+A torrent add failure doesn't stop healthy torrents from starting. Torrent paths are opened non-blocking and must be regular files, so FIFOs and symlinks are rejected by the HTTP handler and seeder. The server applies the same 4 MiB bound and layout, tracker, and top-level metadata checks as provider clients: oversized files are rejected before reading, reads are capped during the read, and web seeds, DHT nodes, tracker lists, and piece layers are rejected. Missing, malformed, or non-regular torrent paths are skipped during startup and refresh, so the failed dataset stays in the index and is retried without blocking healthy datasets. The background refresh revalidates changed torrent files before publishing its next immutable snapshot, including files for datasets that were already seeded, and caches only successful validations so transient failures retry on later refreshes. Unchanged successfully validated files are not reread. Polls and assignment use that snapshot's torrent availability and sizes without rescanning the torrent directory. Invalid datasets are excluded from new assignments until they validate again, including a new provider's reported wanted list, and existing assignments to them stay sticky.
 
 ## HTTP protocol
 
@@ -126,7 +126,7 @@ Returns `application/x-bittorrent` for an active dataset. The server parses the 
 
 ### `POST /poll`
 
-Poll requests require `Content-Type: application/json`. The body is limited to 4 MiB. Unknown fields, trailing JSON, omitted fields, and null fields are rejected. Send `"datasets": []` when the provider has no datasets on disk.
+Poll requests require `Content-Type: application/json`. The body is limited to 4 MiB. Unknown fields, trailing JSON, null fields, and omitted required fields are rejected. Send `"datasets": []` when the provider has no datasets on disk.
 
 Request body:
 
@@ -134,6 +134,8 @@ Request body:
 {
   "token": "provider secret token",
   "allocated_bytes": 1000000000,
+  "metadata_bytes": 100000000,
+  "index_hash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
   "port": 6881,
   "datasets": [
     {
@@ -149,6 +151,8 @@ Fields:
 
 - `token` identifies the provider. A provider is registered on its first poll. The server stores the SHA-256 hash of the token in the catalogue and doesn't store the token itself.
 - `allocated_bytes` is the space the provider gives to dataset data. It can't be negative.
+- `metadata_bytes` is optional and is the space the provider gives to metadata and staging. It can't be negative. Older clients omit it and keep the data-only assignment rules.
+- `index_hash` is optional and is the lowercase hexadecimal SHA-256 of the index the provider currently has stored, or an empty string when it has none. When `metadata_bytes` is present, the server counts one index copy only when this matches the current published index, and counts the index plus its staging copy when the field is omitted or different.
 - `port` is the provider's BitTorrent listen port, from 1 to 65535.
 - `datasets` lists every dataset the provider has on disk. Each entry has the active dataset's `info_hash`, `downloaded_bytes` from 0 up to the dataset size, and `wanted` from the last poll. Duplicate, unknown, or out-of-range entries are rejected with `400`.
 
@@ -175,6 +179,10 @@ Fields:
 - `deletion_orders` is always `[]` in this milestone. Deletion orders aren't implemented.
 
 Assignment keeps existing assignments sticky. It walks them oldest first and keeps each one that still fits the remaining allocation, skipping a dataset that doesn't fit so later smaller ones can stay. For example, assignments of 60, 70, and 20 bytes under a 90-byte quota keep the 60 and 20 byte datasets. Filling free space then picks fitting datasets with the fewest live assignments. The count cap is 20, and 1 pick in 10 ignores counts and picks a random fitting dataset. A provider counts as live for 24 hours after its last poll.
+
+When `metadata_bytes` is present, assignment fits the same sticky choices and new picks to that budget as well as the data budget. The metadata cost covers the index (once when the provider already has the current index, twice for staging when it doesn't), state entries with their staging copy, a fixed reserve for the storage marker and operator key, and the actual `.torrent` sizes of wanted datasets and datasets the provider already reported on disk. A reported dataset still uses its metadata even when it is unwanted. On repeat polls, a provider that already holds the current index no longer pays for a second staging copy, leaving room for a small dataset under a tight allowance. Requests without `metadata_bytes` skip these checks and keep the legacy data-only behavior.
+
+Update servers before clients. An updated client always sends `metadata_bytes` and `index_hash`, and an older server rejects the unknown fields. Requests without `metadata_bytes` keep the legacy data-only rules. A request that sends `metadata_bytes` without `index_hash` counts the staged index copy conservatively.
 
 Error responses: `400` for invalid JSON or fields, `413` for oversized bodies, `415` for a wrong content type, and `500` when the published state or poll transaction fails. `GET /poll` returns `405`.
 
@@ -213,7 +221,7 @@ Fields:
 - `url` is the operator server URL and must use HTTPS. URLs that differ only by case, default port `443`, or a trailing slash are treated as the same server and rejected as duplicates.
 - `public_key` is optional. When present, it pins the operator Ed25519 public key instead of trusting the first response.
 - `storage_dir` is the server's storage root. A relative path is resolved from the configuration file directory.
-- `allocated_bytes` is the total space allocated to that server and must be positive. The client reserves a metadata and staging allowance (10% of the allocation, clamped between 4 KiB and 64 MiB) and declares only the remainder to the server for dataset data.
+- `allocated_bytes` is the total space allocated to that server and must be positive. The client reserves a metadata and staging allowance (10% of the allocation, clamped between 4 KiB and 64 MiB), declares only the remainder to the server for dataset data, and sends the allowance as `metadata_bytes` and its stored index hash as `index_hash` on every poll.
 - `upload_bytes_per_second` and `download_bytes_per_second` are per-server bandwidth limits in bytes per second and must be positive.
 - `listen_address` is the server's BitTorrent peer listener address.
 
@@ -259,7 +267,7 @@ Run `./elephant client -config /etc/elephant/client.json` on each provider. The 
 - The client checks the index SHA-256, each torrent info hash, BitTorrent v1 layout, file paths, size bounds, and tracker URL before writing metadata. It rejects embedded DHT nodes, web seeds, and tracker lists.
 - Downloads write to private `.part` files. Final files are installed or hard-linked only after all piece hashes and content SHA-256 names verify. Completed files are read-only. Shared links are never written through.
 - Metadata writes are atomic: index, torrents, state, and operator key files are replaced by rename. A bad response or network outage leaves existing data and seeding untouched.
-- Quota checks cover the full server allocation: dataset logical sizes plus a metadata and staging allowance. Metadata is budgeted before persistence, and stale torrent-only cache files are pruned.
+- Quota checks cover the full server allocation: dataset logical sizes plus a metadata and staging allowance. Metadata is budgeted before persistence, stale torrent-only cache files are pruned, and the server fits assignments inside a reported `metadata_bytes` budget.
 - Unwanted datasets are marked in `state.json` and stay seeded. The client evicts only the oldest marked owned dataset directories when a wanted dataset needs their room. An empty wanted list marks data but deletes nothing.
 - Dataset cleanup and eviction only touch valid dataset directories inside the marked storage root. Unrelated files and symlinks are left alone.
 - Each server has its own storage root, token, metadata, torrent engine, and bandwidth limits. The token lives in an owner-only `.elephant` marker bound to the server URL, and a storage root can only be held by one client process.

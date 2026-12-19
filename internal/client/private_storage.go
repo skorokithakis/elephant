@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -21,6 +20,8 @@ import (
 	"github.com/anacrolix/torrent/segments"
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/sys/unix"
+
+	"github.com/skorokithakis/elephant/internal/torrentmeta"
 )
 
 type privateStorage struct {
@@ -30,6 +31,9 @@ type privateStorage struct {
 	registryMutex     sync.Mutex
 	torrents          map[string]*privateTorrent
 	finalizedCallback func(infoHash string)
+	recheckCallback   func(infoHash string, pieceIndexes []int)
+	readAt            func(*os.File, []byte, int64) (int, error)
+	copyReadAt        func(*os.File, []byte, int64) (int, error)
 }
 
 type contentCandidate struct {
@@ -45,6 +49,27 @@ type privateFile struct {
 	partRelative  string
 	length        int64
 	contentHash   string
+	torrentOffset int64
+	pieceLength   int64
+}
+
+func (f privateFile) intersectingPieceIndexes(start, end int64) []int {
+	if start < 0 {
+		start = 0
+	}
+	if end > f.length {
+		end = f.length
+	}
+	if start >= end || f.pieceLength <= 0 {
+		return nil
+	}
+	first := int((f.torrentOffset + start) / f.pieceLength)
+	last := int((f.torrentOffset + end - 1) / f.pieceLength)
+	indexes := make([]int, 0, last-first+1)
+	for index := first; index <= last; index++ {
+		indexes = append(indexes, index)
+	}
+	return indexes
 }
 
 type privateTorrent struct {
@@ -113,6 +138,16 @@ func (s *privateStorage) setFinalizedCallback(callback func(string)) {
 func (s *privateStorage) notifyFinalized(infoHash string) {
 	if s.finalizedCallback != nil {
 		s.finalizedCallback(infoHash)
+	}
+}
+
+func (s *privateStorage) setRecheckCallback(callback func(string, []int)) {
+	s.recheckCallback = callback
+}
+
+func (s *privateStorage) notifyRecheck(infoHash string, pieceIndexes []int) {
+	if s.recheckCallback != nil {
+		s.recheckCallback(infoHash, pieceIndexes)
 	}
 }
 
@@ -196,6 +231,8 @@ func (s *privateStorage) OpenTorrent(
 			partRelative:  finalRelative + ".part",
 			length:        fileInfo.Length,
 			contentHash:   contentHash,
+			torrentOffset: fileInfo.TorrentOffset,
+			pieceLength:   info.PieceLength,
 		})
 	}
 	for _, file := range files {
@@ -292,7 +329,7 @@ func (t *privateTorrent) recoverStaging() error {
 					return err
 				}
 			}
-			return nil
+			return restoreRootedPrivateStagingWritePermission(parentFD, partBase, file.partPath)
 		}()
 		if recoverErr != nil {
 			return recoverErr
@@ -492,16 +529,38 @@ func (p *privatePiece) MarkNotComplete() error {
 	}
 	torrent.storage.mutex.Lock()
 	var errs []error
+	recheckPieces := make(map[int]struct{})
 	for fileIndex := range fileIndexes {
 		if fileIndex < 0 || fileIndex >= len(torrent.files) {
 			continue
 		}
-		if err := torrent.storage.makePrivateCopyIfNeeded(torrent.files[fileIndex]); err != nil {
+		file := torrent.files[fileIndex]
+		holes, err := torrent.storage.makePrivateCopyIfNeeded(file)
+		if err != nil {
 			errs = append(errs, err)
+			continue
 		}
+		for _, hole := range holes {
+			for _, pieceIndex := range file.intersectingPieceIndexes(hole.start, hole.end) {
+				if pieceIndex >= 0 && pieceIndex < int(torrent.info.NumPieces()) {
+					recheckPieces[pieceIndex] = struct{}{}
+				}
+			}
+		}
+	}
+	for pieceIndex := range recheckPieces {
+		delete(torrent.completePieces, pieceIndex)
 	}
 	torrent.storage.mutex.Unlock()
 	torrent.mutex.Unlock()
+	if len(recheckPieces) > 0 {
+		pieceIndexes := make([]int, 0, len(recheckPieces))
+		for pieceIndex := range recheckPieces {
+			pieceIndexes = append(pieceIndexes, pieceIndex)
+		}
+		sort.Ints(pieceIndexes)
+		torrent.storage.notifyRecheck(torrent.infoHash, pieceIndexes)
+	}
 	if wasFinalized {
 		torrent.storage.notifyFinalized(torrent.infoHash)
 	}
@@ -614,7 +673,21 @@ func readPrivateFileAt(storage *privateStorage, file privateFile, buffer []byte,
 		return 0, err
 	}
 	defer handle.Close()
-	return handle.ReadAt(buffer, offset)
+	return storage.readFileAt(handle, buffer, offset)
+}
+
+func (s *privateStorage) readFileAt(file *os.File, buffer []byte, offset int64) (int, error) {
+	if s.readAt != nil {
+		return s.readAt(file, buffer, offset)
+	}
+	return file.ReadAt(buffer, offset)
+}
+
+func (s *privateStorage) readRepairSourceAt(file *os.File, buffer []byte, offset int64) (int, error) {
+	if s.copyReadAt != nil {
+		return s.copyReadAt(file, buffer, offset)
+	}
+	return s.readFileAt(file, buffer, offset)
 }
 
 func chmodRootedRegularFileAt(parentFD int, name string, mode os.FileMode) error {
@@ -691,16 +764,126 @@ func (s *privateStorage) writePrivateFileAt(file privateFile, buffer []byte, off
 	return written, nil
 }
 
-func (s *privateStorage) makePrivateCopyIfNeeded(file privateFile) error {
+type privateRepairHole struct {
+	start int64
+	end   int64
+}
+
+const (
+	privateRepairCopyBlockSize    = 32 * 1024
+	privateRepairCopyMinBlockSize = 4 * 1024
+)
+
+func appendPrivateRepairHole(holes *[]privateRepairHole, start, end int64) {
+	if start >= end {
+		return
+	}
+	if count := len(*holes); count > 0 && (*holes)[count-1].end == start {
+		(*holes)[count-1].end = end
+		return
+	}
+	*holes = append(*holes, privateRepairHole{start: start, end: end})
+}
+
+func isSourceReadFailure(err error) bool {
+	return errors.Is(err, unix.EACCES) ||
+		errors.Is(err, unix.EPERM) ||
+		errors.Is(err, unix.EIO) ||
+		errors.Is(err, unix.ENXIO) ||
+		errors.Is(err, unix.ESTALE) ||
+		errors.Is(err, unix.EOVERFLOW)
+}
+
+func writeFileAtFull(file *os.File, data []byte, offset int64) error {
+	for len(data) > 0 {
+		written, err := file.WriteAt(data, offset)
+		if written > 0 {
+			data = data[written:]
+			offset += int64(written)
+		}
+		if err != nil {
+			return err
+		}
+		if written == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}
+
+func (s *privateStorage) copyRepairSourceRange(
+	part, source *os.File, file privateFile, start, end, blockSize int64, holes *[]privateRepairHole,
+) error {
+	buffer := make([]byte, blockSize)
+	for offset := start; offset < end; {
+		length := blockSize
+		if remaining := end - offset; remaining < length {
+			length = remaining
+		}
+		if file.pieceLength > 0 {
+			torrentOffset := file.torrentOffset + offset
+			if toBoundary := file.pieceLength - torrentOffset%file.pieceLength; toBoundary < length {
+				length = toBoundary
+			}
+		}
+		read, readErr := s.readRepairSourceAt(source, buffer[:length], offset)
+		if read > 0 {
+			if err := writeFileAtFull(part, buffer[:read], offset); err != nil {
+				return err
+			}
+			offset += int64(read)
+		}
+		if readErr == nil {
+			continue
+		}
+		if errors.Is(readErr, io.EOF) {
+			appendPrivateRepairHole(holes, offset, end)
+			return nil
+		}
+		if read > 0 {
+			continue
+		}
+		if length > privateRepairCopyMinBlockSize {
+			if err := s.copyRepairSourceRange(
+				part, source, file, offset, offset+length, privateRepairCopyMinBlockSize, holes,
+			); err != nil {
+				return err
+			}
+		} else {
+			appendPrivateRepairHole(holes, offset, offset+length)
+		}
+		offset += length
+	}
+	return nil
+}
+
+func (s *privateStorage) copyRepairSource(
+	part, source *os.File, file privateFile, availableSize int64,
+) ([]privateRepairHole, error) {
+	var holes []privateRepairHole
+	if availableSize > 0 {
+		if err := s.copyRepairSourceRange(
+			part, source, file, 0, availableSize, privateRepairCopyBlockSize, &holes,
+		); err != nil {
+			return nil, err
+		}
+	}
+	if err := part.Truncate(availableSize); err != nil {
+		return nil, err
+	}
+	return holes, nil
+}
+
+func (s *privateStorage) makePrivateCopyIfNeeded(file privateFile) ([]privateRepairHole, error) {
 	if file.length == 0 {
-		return nil
+		return nil, nil
 	}
 	parentFD, exists, err := s.fs.openExistingDirectory(filepath.Dir(file.finalRelative))
 	if err != nil {
-		return fmt.Errorf("check dataset path for %s: %w", file.relativePath, err)
+		return nil, fmt.Errorf("check dataset path for %s: %w", file.relativePath, err)
 	}
 	if !exists {
-		return nil
+		return nil, nil
 	}
 	defer unix.Close(parentFD)
 	base := filepath.Base(file.finalRelative)
@@ -711,142 +894,161 @@ func (s *privateStorage) makePrivateCopyIfNeeded(file privateFile) error {
 	partPresent := partErr == nil
 	if partPresent {
 		if !rootedIsRegular(partStat) {
-			return fmt.Errorf("private staging path %s is not a regular file", file.partPath)
+			return nil, fmt.Errorf("private staging path %s is not a regular file", file.partPath)
 		}
 		if partStat.Nlink > 1 {
 			if err := unix.Unlinkat(parentFD, partBase, 0); err != nil {
-				return fmt.Errorf("remove shared private staging file %s: %w", file.partPath, err)
+				return nil, fmt.Errorf("remove shared private staging file %s: %w", file.partPath, err)
 			}
 			partPresent = false
 			if err := unix.Fsync(parentFD); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	} else if !isNotExistError(partErr) {
-		return partErr
+		return nil, partErr
 	}
 	if partPresent {
 		if partStat.Size == file.length {
 			finalStat, finalErr := rootedFstatat(parentFD, base)
 			if finalErr == nil {
 				if !rootedIsRegular(finalStat) {
-					return fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
+					return nil, fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
 				}
 				if err := unix.Unlinkat(parentFD, base, 0); err != nil {
-					return err
+					return nil, err
 				}
-				return unix.Fsync(parentFD)
+				return nil, unix.Fsync(parentFD)
 			}
 			if !isNotExistError(finalErr) {
-				return finalErr
+				return nil, finalErr
 			}
-			return nil
+			return nil, nil
 		}
 		finalStat, finalErr := rootedFstatat(parentFD, base)
 		if isNotExistError(finalErr) {
 			// Preserve partial download staging; complete pieces in it are still valid.
-			return nil
+			return nil, nil
 		}
 		if finalErr != nil {
-			return finalErr
+			return nil, finalErr
 		}
 		if !rootedIsRegular(finalStat) {
-			return fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
+			return nil, fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
 		}
 		if err := unix.Unlinkat(parentFD, partBase, 0); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	finalStat, finalErr := rootedFstatat(parentFD, base)
 	if isNotExistError(finalErr) {
-		return nil
+		return nil, nil
 	}
 	if finalErr != nil {
-		return finalErr
+		return nil, finalErr
 	}
 	if !rootedIsRegular(finalStat) {
-		return fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
+		return nil, fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
 	}
 	if finalStat.Nlink <= 1 {
 		if err := unix.Renameat(parentFD, base, parentFD, partBase); err != nil {
-			return fmt.Errorf("move private repair file %s: %w", file.finalPath, err)
+			return nil, fmt.Errorf("move private repair file %s: %w", file.finalPath, err)
 		}
 		if err := chmodRootedRegularFileAt(parentFD, partBase, 0o644); err != nil {
-			return err
+			return nil, err
 		}
-		return unix.Fsync(parentFD)
+		return nil, unix.Fsync(parentFD)
 	}
 	copyStat, copyErr := rootedFstatat(parentFD, copyBase)
 	if copyErr == nil {
 		if !rootedIsRegular(copyStat) {
-			return fmt.Errorf("interrupted copy path %s is not a regular file", file.partPath+".copy")
+			return nil, fmt.Errorf("interrupted copy path %s is not a regular file", file.partPath+".copy")
 		}
 		if err := unix.Unlinkat(parentFD, copyBase, 0); err != nil {
-			return err
+			return nil, err
 		}
 	} else if !isNotExistError(copyErr) {
-		return copyErr
+		return nil, copyErr
 	}
-	source, err := openRootedFileAt(parentFD, base, unix.O_RDONLY, 0)
-	if err != nil {
-		return err
+	source, openErr := openRootedFileAt(parentFD, base, unix.O_RDONLY, 0)
+	availableSize := finalStat.Size
+	hasSource := openErr == nil
+	if openErr != nil {
+		if !isSourceReadFailure(openErr) {
+			return nil, openErr
+		}
+		if availableSize > file.length {
+			return nil, fmt.Errorf("dataset file %s size %d exceeds %d", file.finalPath, availableSize, file.length)
+		}
+	} else {
+		sourceStat, err := rootedFstat(int(source.Fd()))
+		if err != nil {
+			source.Close()
+			return nil, err
+		}
+		if !rootedIsRegular(sourceStat) {
+			source.Close()
+			return nil, fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
+		}
+		if sourceStat.Size > file.length {
+			source.Close()
+			return nil, fmt.Errorf("dataset file %s size %d exceeds %d", file.finalPath, sourceStat.Size, file.length)
+		}
+		availableSize = sourceStat.Size
 	}
-	sourceStat, err := rootedFstat(int(source.Fd()))
-	if err != nil {
-		source.Close()
-		return err
-	}
-	if !rootedIsRegular(sourceStat) {
-		source.Close()
-		return fmt.Errorf("dataset file %s is not a regular file", file.finalPath)
-	}
-	if sourceStat.Size > file.length {
-		source.Close()
-		return fmt.Errorf("dataset file %s size %d exceeds %d", file.finalPath, sourceStat.Size, file.length)
-	}
-	availableSize := sourceStat.Size
 	part, err := openRootedFileAt(parentFD, copyBase, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL, 0o644)
 	if err != nil {
-		source.Close()
-		return err
+		if hasSource {
+			source.Close()
+		}
+		return nil, err
 	}
 	removeOnError := func() {
 		part.Close()
 		_ = unix.Unlinkat(parentFD, copyBase, 0)
 	}
-	written, copyErr := io.Copy(part, source)
-	closeSourceErr := source.Close()
-	if copyErr != nil {
-		removeOnError()
-		return copyErr
-	}
-	if closeSourceErr != nil {
-		removeOnError()
-		return closeSourceErr
-	}
-	if written != availableSize {
-		removeOnError()
-		return fmt.Errorf("dataset file %s size %d, read %d", file.finalPath, availableSize, written)
+	var holes []privateRepairHole
+	if hasSource {
+		var copyErr error
+		holes, copyErr = s.copyRepairSource(part, source, file, availableSize)
+		closeSourceErr := source.Close()
+		if copyErr != nil {
+			removeOnError()
+			return nil, copyErr
+		}
+		if closeSourceErr != nil {
+			removeOnError()
+			return nil, closeSourceErr
+		}
+	} else {
+		if err := part.Truncate(availableSize); err != nil {
+			removeOnError()
+			return nil, err
+		}
+		appendPrivateRepairHole(&holes, 0, file.length)
 	}
 	if err := part.Sync(); err != nil {
 		removeOnError()
-		return err
+		return nil, err
 	}
 	if err := part.Close(); err != nil {
 		_ = unix.Unlinkat(parentFD, copyBase, 0)
-		return err
+		return nil, err
 	}
 	if err := unix.Renameat(parentFD, copyBase, parentFD, partBase); err != nil {
 		_ = unix.Unlinkat(parentFD, copyBase, 0)
-		return err
+		return nil, err
 	}
 	if err := unix.Fsync(parentFD); err != nil {
-		return err
+		return nil, err
 	}
 	if err := unix.Unlinkat(parentFD, base, 0); err != nil && !isNotExistError(err) {
-		return fmt.Errorf("release redundant final link %s: %w", file.finalPath, err)
+		return nil, fmt.Errorf("release redundant final link %s: %w", file.finalPath, err)
 	}
-	return unix.Fsync(parentFD)
+	if err := unix.Fsync(parentFD); err != nil {
+		return nil, err
+	}
+	return holes, nil
 }
 
 func (s *privateStorage) prepareReusedFiles(infoHash string, info metainfo.Info) error {
@@ -1410,14 +1612,14 @@ func (r *rootFS) localDatasetTorrentInfo(infoHash string) (metainfo.Info, error)
 	if !found {
 		return metainfo.Info{}, os.ErrNotExist
 	}
-	metaInfo, err := metainfo.Load(bytes.NewReader(data))
+	metaInfo, err := torrentmeta.DecodeMetaInfo(data)
 	if err != nil {
 		return metainfo.Info{}, err
 	}
 	if len(metaInfo.InfoBytes) == 0 || metaInfo.HashInfoBytes().HexString() != infoHash {
 		return metainfo.Info{}, errors.New("torrent info hash does not match dataset")
 	}
-	info, err := metaInfo.UnmarshalInfo()
+	info, err := torrentmeta.DecodeInfo(metaInfo)
 	if err != nil {
 		return metainfo.Info{}, err
 	}

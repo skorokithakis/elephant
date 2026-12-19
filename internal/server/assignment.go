@@ -14,9 +14,10 @@ const (
 )
 
 type assignmentDataset struct {
-	ID          int64
-	SizeBytes   int64
-	Unavailable bool
+	ID            int64
+	SizeBytes     int64
+	MetadataBytes int64
+	Unavailable   bool
 }
 
 type assignmentRecord struct {
@@ -25,12 +26,15 @@ type assignmentRecord struct {
 }
 
 type assignmentInput struct {
-	Datasets       []assignmentDataset
-	AllocatedBytes int64
-	Current        []assignmentRecord
-	NewProvider    bool
-	ReportedWanted []int64
-	Counts         map[int64]int
+	Datasets         []assignmentDataset
+	AllocatedBytes   int64
+	Current          []assignmentRecord
+	NewProvider      bool
+	ReportedWanted   []int64
+	Counts           map[int64]int
+	MetadataBudget   *int64
+	MetadataOverhead int64
+	CachedDatasetIDs []int64
 }
 
 type assignmentCandidate struct {
@@ -41,11 +45,51 @@ type assignmentCandidate struct {
 func assignDatasets(input assignmentInput, randomIndex func(int) int) []int64 {
 	picked := make([]bool, len(input.Datasets))
 	var datasetIndexByID map[int64]int
-	if len(input.Current) > 0 || len(input.ReportedWanted) > 0 {
+	if len(input.Current) > 0 || len(input.ReportedWanted) > 0 || len(input.CachedDatasetIDs) > 0 {
 		datasetIndexByID = make(map[int64]int, len(input.Datasets))
 		for index, dataset := range input.Datasets {
 			datasetIndexByID[dataset.ID] = index
 		}
+	}
+	metadataBudgeted := input.MetadataBudget != nil
+	var metadataCharged []bool
+	remainingMetadata := int64(0)
+	if metadataBudgeted {
+		metadataCharged = make([]bool, len(input.Datasets))
+		remainingMetadata = *input.MetadataBudget
+		if input.MetadataOverhead > remainingMetadata {
+			remainingMetadata = -1
+		} else {
+			remainingMetadata -= input.MetadataOverhead
+		}
+		for _, datasetID := range input.CachedDatasetIDs {
+			index, active := datasetIndexByID[datasetID]
+			if !active || metadataCharged[index] {
+				continue
+			}
+			cost := input.Datasets[index].MetadataBytes
+			if remainingMetadata >= 0 {
+				if cost > remainingMetadata {
+					remainingMetadata = -1
+				} else {
+					remainingMetadata -= cost
+				}
+			}
+			metadataCharged[index] = true
+		}
+	}
+	fitsMetadata := func(index int) bool {
+		if !metadataBudgeted || metadataCharged[index] {
+			return true
+		}
+		return input.Datasets[index].MetadataBytes <= remainingMetadata
+	}
+	chargeMetadata := func(index int) {
+		if !metadataBudgeted || metadataCharged[index] {
+			return
+		}
+		remainingMetadata -= input.Datasets[index].MetadataBytes
+		metadataCharged[index] = true
 	}
 
 	wanted := make([]int64, 0, len(input.Datasets))
@@ -62,9 +106,13 @@ func assignDatasets(input assignmentInput, randomIndex func(int) int) []int64 {
 		if dataset.SizeBytes > input.AllocatedBytes-totalBytes {
 			return
 		}
+		if !fitsMetadata(index) {
+			return
+		}
 		picked[index] = true
 		wanted = append(wanted, dataset.ID)
 		totalBytes += dataset.SizeBytes
+		chargeMetadata(index)
 	}
 	if input.NewProvider {
 		for _, datasetID := range input.ReportedWanted {
@@ -86,7 +134,7 @@ func assignDatasets(input assignmentInput, randomIndex func(int) int) []int64 {
 	remaining := input.AllocatedBytes - totalBytes
 	rarityOrder := make([]assignmentCandidate, 0, len(input.Datasets))
 	for index, dataset := range input.Datasets {
-		if picked[index] || dataset.Unavailable || dataset.SizeBytes > remaining {
+		if picked[index] || dataset.Unavailable || dataset.SizeBytes > remaining || !fitsMetadata(index) {
 			continue
 		}
 		rarityOrder = append(rarityOrder, assignmentCandidate{
@@ -113,7 +161,8 @@ func assignDatasets(input assignmentInput, randomIndex func(int) int) []int64 {
 	advance := func(order []assignmentCandidate, position int) int {
 		for position < len(order) {
 			candidate := order[position]
-			if picked[candidate.datasetIndex] || input.Datasets[candidate.datasetIndex].SizeBytes > remaining {
+			if picked[candidate.datasetIndex] || input.Datasets[candidate.datasetIndex].SizeBytes > remaining ||
+				!fitsMetadata(candidate.datasetIndex) {
 				position++
 				continue
 			}
@@ -139,6 +188,7 @@ func assignDatasets(input assignmentInput, randomIndex func(int) int) []int64 {
 		picked[chosen.datasetIndex] = true
 		wanted = append(wanted, dataset.ID)
 		remaining -= dataset.SizeBytes
+		chargeMetadata(chosen.datasetIndex)
 	}
 	return wanted
 }

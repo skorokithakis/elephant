@@ -118,7 +118,7 @@ The client polls the server every few minutes. The server sets the interval in e
 Each poll carries the client's full state:
 
 - A secret token that identifies the client. The client generates it at random on first run. A client the server has not seen before is registered by its first poll.
-- The space the provider has allocated.
+- The space the provider has allocated: the part left for dataset data, and the part kept for metadata and staging.
 - The port on which the client's BitTorrent engine listens.
 - Every dataset the client has on disk: its ID, how much of it is downloaded, and whether the server wanted it at the last poll.
 
@@ -217,7 +217,7 @@ After every start, the server makes no swaps for two poll intervals, because a s
 
 The total size of a wanted list never exceeds the space the client declared. Dataset sizes are logical: a dataset counts at full size even when a file is shared with another dataset by a hard link. The client checks this itself and refuses a list that is too large: it keeps its current state and reports again at the next poll.
 
-The space the provider allocates covers everything the client writes for that server: dataset data, .torrent files, the index, the engine's own records, and the private copies and temporary files used before a download or repair becomes a shared link. The client declares to the server only the part that is left for dataset data.
+The space the provider allocates covers everything the client writes for that server: dataset data, .torrent files, the index, the engine's own records, and the private copies and temporary files used before a download or repair becomes a shared link. The client declares to the server only the part that is left for dataset data, and also reports the metadata and staging allowance and its stored index hash in its poll. When that allowance is present, the server fits sticky assignments and new picks to it as well as to the data budget, counting the index (with a staging copy unless the client already holds the current index), state, staging copies, and the actual torrent sizes of cached and assigned datasets. Older clients omit the allowance and get the data-only rules. Upgrade servers before clients because an updated client sends the new fields and an old server rejects them.
 
 Logical sizes cover those temporary copies. Until a new dataset is verified and linked, its files occupy unshared space in full. A repair copy exists only for a file that is already linked in another dataset, and the logical total already counts that file twice. The quota therefore does not depend on which links exist.
 

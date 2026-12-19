@@ -2,18 +2,15 @@
 package seeder
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 
 	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/metainfo"
 
 	"github.com/skorokithakis/elephant/internal/published"
 )
@@ -123,31 +120,20 @@ func (s *Seeder) Sync(ctx context.Context, snapshot *published.Snapshot) error {
 }
 
 func (s *Seeder) addDataset(dataset published.Dataset) error {
-	torrentPath := filepath.Join(s.torrentDir, dataset.Name+".torrent")
-	torrentData, err := os.ReadFile(torrentPath)
+	_, metaInfo, err := published.ReadTorrentFile(s.torrentDir, dataset)
 	if err != nil {
-		return fmt.Errorf("read torrent %s: %w", torrentPath, err)
-	}
-	metaInfo, err := metainfo.Load(bytes.NewReader(torrentData))
-	if err != nil {
-		return fmt.Errorf("parse torrent %s: %w", torrentPath, err)
-	}
-	if len(metaInfo.InfoBytes) == 0 {
-		return fmt.Errorf("torrent %s has no info dictionary", torrentPath)
-	}
-	if metaInfo.HashInfoBytes().HexString() != dataset.InfoHash {
-		return fmt.Errorf("torrent %s info hash does not match dataset %s", torrentPath, dataset.InfoHash)
+		return err
 	}
 	spec, err := torrent.TorrentSpecFromMetaInfoErr(metaInfo)
 	if err != nil {
-		return fmt.Errorf("build torrent spec %s: %w", torrentPath, err)
+		return fmt.Errorf("build torrent spec for %s: %w", dataset.Name, err)
 	}
 	if spec.DisplayName != dataset.Name {
-		return fmt.Errorf("torrent %s name %q does not match dataset %q", torrentPath, spec.DisplayName, dataset.Name)
+		return fmt.Errorf("torrent %s name %q does not match dataset %q", dataset.Name, spec.DisplayName, dataset.Name)
 	}
 	spec.DisallowDataDownload = true
 	if _, _, err := s.client.AddTorrentSpec(spec); err != nil {
-		return fmt.Errorf("add torrent %s: %w", torrentPath, err)
+		return fmt.Errorf("add torrent %s: %w", dataset.Name, err)
 	}
 	return nil
 }

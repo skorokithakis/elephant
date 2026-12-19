@@ -88,6 +88,8 @@ type Poller struct {
 type pollRequest struct {
 	Token          string                `json:"token"`
 	AllocatedBytes int64                 `json:"allocated_bytes"`
+	MetadataBytes  int64                 `json:"metadata_bytes"`
+	IndexHash      string                `json:"index_hash"`
 	Port           int                   `json:"port"`
 	Datasets       []pollReportedDataset `json:"datasets"`
 }
@@ -255,9 +257,15 @@ func (p *Poller) PollOnce(ctx context.Context) (PollResult, error) {
 	if err != nil {
 		return PollResult{}, err
 	}
+	localIndex, localDatasets, localIndexHash, err := p.store.fs.readLocalIndex()
+	if err != nil {
+		return PollResult{}, fmt.Errorf("read local index: %w", err)
+	}
 	requestBody, err := json.Marshal(pollRequest{
 		Token:          p.storage.Token(),
 		AllocatedBytes: p.store.datasetBudget(),
+		MetadataBytes:  p.store.allowance(),
+		IndexHash:      localIndexHash,
 		Port:           p.port,
 		Datasets:       reports,
 	})
@@ -276,10 +284,6 @@ func (p *Poller) PollOnce(ctx context.Context) (PollResult, error) {
 		return PollResult{}, errors.New("server operator key does not match the trusted key")
 	}
 
-	localIndex, localDatasets, localIndexHash, err := p.store.fs.readLocalIndex()
-	if err != nil {
-		return PollResult{}, fmt.Errorf("read local index: %w", err)
-	}
 	indexData := localIndex
 	datasets := localDatasets
 	indexFetched := false

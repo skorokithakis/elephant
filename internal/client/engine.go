@@ -1,7 +1,6 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,31 +12,49 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/metainfo"
 	"golang.org/x/time/rate"
+
+	"github.com/skorokithakis/elephant/internal/torrentmeta"
 )
 
-const defaultVerifyInterval = 30 * 24 * time.Hour
+const (
+	defaultVerifyInterval         = 30 * 24 * time.Hour
+	defaultWriteRetryInitialDelay = time.Second
+	defaultWriteRetryMaxDelay     = 30 * time.Second
+)
 
 type torrentEngineOptions struct {
-	DisableDHT            bool
-	DisableTrackers       bool
-	DisablePortForwarding bool
-	VerifyInterval        time.Duration
-	stateStore            *datasetStore
+	DisableDHT             bool
+	DisableTrackers        bool
+	DisablePortForwarding  bool
+	VerifyInterval         time.Duration
+	WriteRetryInitialDelay time.Duration
+	WriteRetryMaxDelay     time.Duration
+	stateStore             *datasetStore
+}
+
+type writeRetryState struct {
+	timer         *time.Timer
+	nextDelay     time.Duration
+	lastCompleted int64
+	disabled      bool
 }
 
 type torrentEngine struct {
-	mutex          sync.Mutex
-	client         *torrent.Client
-	dataStorage    *privateStorage
-	stateStore     *datasetStore
-	torrents       map[string]*torrent.Torrent
-	wanted         map[string]struct{}
-	closed         bool
-	verifyInterval time.Duration
-	verifyCancel   context.CancelFunc
-	verifyDone     chan struct{}
+	mutex             sync.Mutex
+	client            *torrent.Client
+	dataStorage       *privateStorage
+	stateStore        *datasetStore
+	torrents          map[string]*torrent.Torrent
+	pendingRechecks   map[string]map[int]struct{}
+	wanted            map[string]struct{}
+	writeRetries      map[string]*writeRetryState
+	writeRetryInitial time.Duration
+	writeRetryMax     time.Duration
+	closed            bool
+	verifyInterval    time.Duration
+	verifyCancel      context.CancelFunc
+	verifyDone        chan struct{}
 }
 
 func newTorrentEngine(server ServerConfig, store *Storage, options torrentEngineOptions) (*torrentEngine, error) {
@@ -99,14 +116,30 @@ func newTorrentEngine(server ServerConfig, store *Storage, options torrentEngine
 		dataStorage.Close()
 		return nil, fmt.Errorf("start BitTorrent client: %w", err)
 	}
+	writeRetryInitial := options.WriteRetryInitialDelay
+	if writeRetryInitial <= 0 {
+		writeRetryInitial = defaultWriteRetryInitialDelay
+	}
+	writeRetryMax := options.WriteRetryMaxDelay
+	if writeRetryMax <= 0 {
+		writeRetryMax = defaultWriteRetryMaxDelay
+	}
+	if writeRetryMax < writeRetryInitial {
+		writeRetryMax = writeRetryInitial
+	}
 	engine := &torrentEngine{
-		client:      client,
-		dataStorage: dataStorage,
-		stateStore:  stateStore,
-		torrents:    make(map[string]*torrent.Torrent),
-		wanted:      make(map[string]struct{}),
+		client:            client,
+		dataStorage:       dataStorage,
+		stateStore:        stateStore,
+		torrents:          make(map[string]*torrent.Torrent),
+		pendingRechecks:   make(map[string]map[int]struct{}),
+		wanted:            make(map[string]struct{}),
+		writeRetries:      make(map[string]*writeRetryState),
+		writeRetryInitial: writeRetryInitial,
+		writeRetryMax:     writeRetryMax,
 	}
 	dataStorage.setFinalizedCallback(engine.handleFinalized)
+	dataStorage.setRecheckCallback(engine.handleRecheckRequest)
 	if err := engine.loadLocalDatasets(); err != nil {
 		engine.Close()
 		return nil, err
@@ -240,13 +273,38 @@ func (e *torrentEngine) loadLocalDatasets() error {
 			log.Printf("load local dataset %s: %v", infoHash, err)
 			continue
 		}
-		e.mutex.Lock()
-		e.torrents[infoHash] = torrentInstance
-		e.mutex.Unlock()
+		e.registerTorrent(infoHash, torrentInstance)
 		e.syncUploadGate(infoHash, torrentInstance)
 		torrentInstance.DownloadAll()
 	}
 	return nil
+}
+
+func (e *torrentEngine) registerTorrent(infoHash string, torrentInstance *torrent.Torrent) {
+	e.mutex.Lock()
+	if e.closed {
+		e.mutex.Unlock()
+		return
+	}
+	e.torrents[infoHash] = torrentInstance
+	pending := e.pendingRechecks[infoHash]
+	delete(e.pendingRechecks, infoHash)
+	e.mutex.Unlock()
+	e.dispatchRechecks(infoHash, torrentInstance, pending)
+}
+
+func (e *torrentEngine) dispatchRechecks(
+	infoHash string, torrentInstance *torrent.Torrent, pending map[int]struct{},
+) {
+	if len(pending) == 0 || torrentInstance == nil {
+		return
+	}
+	pieceIndexes := make([]int, 0, len(pending))
+	for pieceIndex := range pending {
+		pieceIndexes = append(pieceIndexes, pieceIndex)
+	}
+	sort.Ints(pieceIndexes)
+	go e.recheckPieces(infoHash, torrentInstance, pieceIndexes)
 }
 
 func (e *torrentEngine) syncUploadGate(infoHash string, torrentInstance *torrent.Torrent) {
@@ -273,15 +331,145 @@ func (e *torrentEngine) handleFinalized(infoHash string) {
 	}
 }
 
+func (e *torrentEngine) handleRecheckRequest(infoHash string, pieceIndexes []int) {
+	if len(pieceIndexes) == 0 {
+		return
+	}
+	e.mutex.Lock()
+	if e.closed {
+		e.mutex.Unlock()
+		return
+	}
+	torrentInstance := e.torrents[infoHash]
+	if torrentInstance == nil {
+		pending := e.pendingRechecks[infoHash]
+		if pending == nil {
+			pending = make(map[int]struct{})
+			e.pendingRechecks[infoHash] = pending
+		}
+		for _, pieceIndex := range pieceIndexes {
+			pending[pieceIndex] = struct{}{}
+		}
+		e.mutex.Unlock()
+		return
+	}
+	e.mutex.Unlock()
+	go e.recheckPieces(infoHash, torrentInstance, pieceIndexes)
+}
+
+func (e *torrentEngine) recheckPieces(infoHash string, torrentInstance *torrent.Torrent, pieceIndexes []int) {
+	for _, pieceIndex := range pieceIndexes {
+		if pieceIndex < 0 || pieceIndex >= int(torrentInstance.NumPieces()) {
+			continue
+		}
+		if err := torrentInstance.Piece(pieceIndex).VerifyDataContext(context.Background()); err != nil {
+			return
+		}
+	}
+	e.mutex.Lock()
+	current := !e.closed && e.torrents[infoHash] == torrentInstance
+	e.mutex.Unlock()
+	if current && torrentInstance.BytesCompleted() < torrentInstance.Length() {
+		torrentInstance.DownloadAll()
+	}
+}
+
+func (e *torrentEngine) handleWriteError(infoHash string, torrentInstance *torrent.Torrent, err error) {
+	e.mutex.Lock()
+	defer e.mutex.Unlock()
+	if e.closed || e.torrents[infoHash] != torrentInstance {
+		return
+	}
+	log.Printf("dataset %s write failed, retrying download: %v", infoHash, err)
+	// anacrolix checks its piece request order while downloads are disallowed, so clear piece
+	// priorities first while the request order bookkeeping is still in a valid state.
+	torrentInstance.CancelPieces(0, torrentInstance.NumPieces())
+	torrentInstance.DisallowDataDownload()
+	completed := torrentInstance.BytesCompleted()
+	state := e.writeRetries[infoHash]
+	if state == nil {
+		state = &writeRetryState{
+			nextDelay:     e.writeRetryInitial,
+			lastCompleted: completed,
+		}
+		e.writeRetries[infoHash] = state
+	} else if completed > state.lastCompleted {
+		state.lastCompleted = completed
+		state.nextDelay = e.writeRetryInitial
+	}
+	state.disabled = true
+	if state.timer != nil {
+		return
+	}
+	e.scheduleWriteRetryLocked(infoHash, torrentInstance, state)
+}
+
+func (e *torrentEngine) scheduleWriteRetryLocked(infoHash string, torrentInstance *torrent.Torrent, state *writeRetryState) {
+	delay := state.nextDelay
+	state.nextDelay = nextWriteRetryDelay(delay, e.writeRetryMax)
+	state.timer = time.AfterFunc(delay, func() {
+		e.runWriteRetry(infoHash, torrentInstance, state)
+	})
+}
+
+func (e *torrentEngine) runWriteRetry(infoHash string, torrentInstance *torrent.Torrent, state *writeRetryState) {
+	e.mutex.Lock()
+	defer e.mutex.Unlock()
+	if e.closed || e.writeRetries[infoHash] != state {
+		return
+	}
+	state.timer = nil
+	if e.torrents[infoHash] != torrentInstance {
+		delete(e.writeRetries, infoHash)
+		return
+	}
+	state.disabled = false
+	torrentInstance.AllowDataDownload()
+	torrentInstance.DownloadAll()
+}
+
+func (e *torrentEngine) resumeWantedDownloadLocked(infoHash string, torrentInstance *torrent.Torrent) {
+	state := e.writeRetries[infoHash]
+	if state != nil && state.disabled {
+		if state.timer == nil {
+			e.scheduleWriteRetryLocked(infoHash, torrentInstance, state)
+		}
+		return
+	}
+	torrentInstance.DownloadAll()
+}
+
+func (e *torrentEngine) cancelWriteRetryLocked(infoHash string) {
+	state, found := e.writeRetries[infoHash]
+	if !found {
+		return
+	}
+	if state.timer != nil {
+		state.timer.Stop()
+	}
+	delete(e.writeRetries, infoHash)
+}
+
+func nextWriteRetryDelay(delay, maximum time.Duration) time.Duration {
+	if delay >= maximum {
+		return maximum
+	}
+	doubled := delay * 2
+	if doubled > maximum || doubled <= 0 {
+		return maximum
+	}
+	return doubled
+}
+
 func (e *torrentEngine) addTorrent(infoHash string, data []byte) (*torrent.Torrent, error) {
-	metaInfo, err := metainfo.Load(bytes.NewReader(data))
+	metaInfo, err := torrentmeta.DecodeMetaInfo(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse torrent: %w", err)
 	}
 	if len(metaInfo.InfoBytes) == 0 || metaInfo.HashInfoBytes().HexString() != infoHash {
 		return nil, errors.New("torrent info hash does not match the dataset")
 	}
-	info, err := metaInfo.UnmarshalInfo()
+	info, err := torrentmeta.DecodeInfo(metaInfo)
 	if err != nil {
 		return nil, fmt.Errorf("decode torrent info: %w", err)
 	}
@@ -302,6 +490,9 @@ func (e *torrentEngine) addTorrent(infoHash string, data []byte) (*torrent.Torre
 		return nil, fmt.Errorf("add torrent: %w", err)
 	}
 	torrentInstance.DisallowDataUpload()
+	torrentInstance.SetOnWriteChunkError(func(err error) {
+		e.handleWriteError(infoHash, torrentInstance, err)
+	})
 	return torrentInstance, nil
 }
 
@@ -324,7 +515,7 @@ func (e *torrentEngine) SyncWanted(ctx context.Context, wanted []string) error {
 		nextWanted[infoHash] = struct{}{}
 		if torrentInstance, found := e.torrents[infoHash]; found {
 			e.syncUploadGate(infoHash, torrentInstance)
-			torrentInstance.DownloadAll()
+			e.resumeWantedDownloadLocked(infoHash, torrentInstance)
 			continue
 		}
 		data, found, err := e.dataStorage.fs.readRegularFileBounded(torrentRelativePath(infoHash), maxTorrentBytes)
@@ -342,8 +533,11 @@ func (e *torrentEngine) SyncWanted(ctx context.Context, wanted []string) error {
 			continue
 		}
 		e.torrents[infoHash] = torrentInstance
+		pending := e.pendingRechecks[infoHash]
+		delete(e.pendingRechecks, infoHash)
 		e.syncUploadGate(infoHash, torrentInstance)
-		torrentInstance.DownloadAll()
+		e.resumeWantedDownloadLocked(infoHash, torrentInstance)
+		e.dispatchRechecks(infoHash, torrentInstance, pending)
 	}
 	for infoHash, torrentInstance := range e.torrents {
 		if _, stillWanted := nextWanted[infoHash]; stillWanted {
@@ -353,6 +547,8 @@ func (e *torrentEngine) SyncWanted(ctx context.Context, wanted []string) error {
 			continue
 		}
 		delete(e.torrents, infoHash)
+		delete(e.pendingRechecks, infoHash)
+		e.cancelWriteRetryLocked(infoHash)
 		torrentInstance.Drop()
 	}
 	e.wanted = nextWanted
@@ -407,6 +603,8 @@ func (e *torrentEngine) EvictDatasets(ctx context.Context, infoHashes []string) 
 			evictErrors = append(evictErrors, fmt.Errorf("invalid dataset info hash %q", infoHash))
 			continue
 		}
+		e.cancelWriteRetryLocked(infoHash)
+		delete(e.pendingRechecks, infoHash)
 		if torrentInstance, found := e.torrents[infoHash]; found {
 			delete(e.torrents, infoHash)
 			delete(e.wanted, infoHash)
@@ -430,6 +628,9 @@ func (e *torrentEngine) Close() error {
 		return nil
 	}
 	e.closed = true
+	for infoHash := range e.writeRetries {
+		e.cancelWriteRetryLocked(infoHash)
+	}
 	client := e.client
 	dataStorage := e.dataStorage
 	verifyCancel := e.verifyCancel

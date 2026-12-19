@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -28,6 +30,8 @@ type pollTestReport struct {
 type pollTestRequest struct {
 	Token          string           `json:"token"`
 	AllocatedBytes int64            `json:"allocated_bytes"`
+	MetadataBytes  *int64           `json:"metadata_bytes,omitempty"`
+	IndexHash      *string          `json:"index_hash,omitempty"`
 	Port           int              `json:"port"`
 	Datasets       []pollTestReport `json:"datasets"`
 }
@@ -259,6 +263,162 @@ func TestPollRespectsReducedQuotaAndKeepsStickyAssignments(t *testing.T) {
 	}
 }
 
+func TestPollBudgetsMetadataForUsableSubsetRepeatedPollsAndLegacyClients(t *testing.T) {
+	options, result, _ := newIngestedServer(t, 1, "a.txt", "b.txt", "c.txt", "d.txt", "e.txt", "f.txt")
+	options.RandomIntN = skipAssignmentRandom
+	datasets := result.Datasets
+	if len(datasets) != 6 {
+		t.Fatalf("datasets = %+v, want 6", datasets)
+	}
+	var totalData int64
+	var maxTorrentSize int64
+	for _, dataset := range datasets {
+		totalData += dataset.SizeBytes
+		info, err := os.Stat(filepath.Join(options.TorrentDir, dataset.Name+".torrent"))
+		if err != nil {
+			t.Fatalf("stat torrent %s: %v", dataset.Name, err)
+		}
+		if info.Size() > maxTorrentSize {
+			maxTorrentSize = info.Size()
+		}
+	}
+	baseURL := startServer(t, options)
+	indexResponse, err := http.Get(baseURL + "/index")
+	if err != nil {
+		t.Fatalf("GET /index: %v", err)
+	}
+	indexData, err := io.ReadAll(indexResponse.Body)
+	indexResponse.Body.Close()
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+	indexBytes := int64(len(indexData))
+	const fixedOverheadEstimate = int64(512 + 2*65)
+	// Room for two datasets with the server's fixed and staged-index overhead, but not three.
+	subsetBudget := fixedOverheadEstimate + 2*indexBytes + 2*(maxTorrentSize+250)
+	tinyBudget := fixedOverheadEstimate + maxTorrentSize + 250
+
+	_, response := postPoll(t, baseURL, pollTestRequest{
+		Token:          "metadata-budget-token",
+		AllocatedBytes: totalData,
+		MetadataBytes:  &subsetBudget,
+		Port:           6881,
+	})
+	if len(response.Wanted) == 0 || len(response.Wanted) >= len(datasets) {
+		t.Fatalf("metadata-budget wanted = %v, want a nonempty proper subset", response.Wanted)
+	}
+	activeHashes := make(map[string]struct{}, len(datasets))
+	for _, dataset := range datasets {
+		activeHashes[dataset.InfoHash] = struct{}{}
+	}
+	reports := make([]pollTestReport, 0, len(response.Wanted))
+	for _, infoHash := range response.Wanted {
+		if _, active := activeHashes[infoHash]; !active {
+			t.Fatalf("metadata-budget wanted unknown dataset %q", infoHash)
+		}
+		reports = append(reports, pollTestReport{InfoHash: infoHash, DownloadedBytes: 0, Wanted: true})
+	}
+	_, repeated := postPoll(t, baseURL, pollTestRequest{
+		Token:          "metadata-budget-token",
+		AllocatedBytes: totalData,
+		MetadataBytes:  &subsetBudget,
+		Port:           6881,
+		Datasets:       reports,
+	})
+	if len(repeated.Wanted) != len(response.Wanted) {
+		t.Fatalf("repeated metadata-budget wanted = %v, want %v", repeated.Wanted, response.Wanted)
+	}
+	for index := range response.Wanted {
+		if repeated.Wanted[index] != response.Wanted[index] {
+			t.Fatalf("repeated metadata-budget wanted = %v, want %v", repeated.Wanted, response.Wanted)
+		}
+	}
+
+	_, empty := postPoll(t, baseURL, pollTestRequest{
+		Token:          "tiny-metadata-token",
+		AllocatedBytes: totalData,
+		MetadataBytes:  &tinyBudget,
+		Port:           6881,
+	})
+	if len(empty.Wanted) != 0 {
+		t.Fatalf("tiny metadata budget wanted = %v, want empty because the full index does not fit", empty.Wanted)
+	}
+
+	_, legacy := postPoll(t, baseURL, pollTestRequest{
+		Token:          "legacy-token",
+		AllocatedBytes: totalData,
+		Port:           6881,
+	})
+	if len(legacy.Wanted) != len(datasets) {
+		t.Fatalf("legacy wanted = %v, want all %d datasets", legacy.Wanted, len(datasets))
+	}
+}
+
+func TestPollAccountsCurrentIndexOnRepeatPoll(t *testing.T) {
+	fileNames := make([]string, 40)
+	for index := range fileNames {
+		fileNames[index] = fmt.Sprintf("f%02d.txt", index)
+	}
+	options, result, _ := newIngestedServer(t, 1, fileNames...)
+	options.RandomIntN = skipAssignmentRandom
+	datasets := result.Datasets
+	if len(datasets) != 40 {
+		t.Fatalf("datasets = %d, want 40", len(datasets))
+	}
+	var totalData int64
+	for _, dataset := range datasets {
+		totalData += dataset.SizeBytes
+	}
+	baseURL := startServer(t, options)
+	indexResponse, err := http.Get(baseURL + "/index")
+	if err != nil {
+		t.Fatalf("GET /index: %v", err)
+	}
+	indexData, err := io.ReadAll(indexResponse.Body)
+	indexResponse.Body.Close()
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+	if len(indexData) < 2000 || len(indexData) > 2300 {
+		t.Fatalf("index = %d bytes, want about 2.1 KiB", len(indexData))
+	}
+	const metadataBudgetBytes int64 = 4096
+
+	_, first := postPoll(t, baseURL, pollTestRequest{
+		Token:          "repeat-index-token",
+		AllocatedBytes: totalData,
+		MetadataBytes:  metadataBudgetPtr(metadataBudgetBytes),
+		Port:           6881,
+	})
+	if len(first.Wanted) != 0 {
+		t.Fatalf("first wanted = %v, want empty until the client has the current index", first.Wanted)
+	}
+	_, repeated := postPoll(t, baseURL, pollTestRequest{
+		Token:          "repeat-index-token",
+		AllocatedBytes: totalData,
+		MetadataBytes:  metadataBudgetPtr(metadataBudgetBytes),
+		Port:           6881,
+	})
+	if len(repeated.Wanted) != 0 {
+		t.Fatalf("omitted index hash wanted = %v, want empty with staging cost", repeated.Wanted)
+	}
+
+	_, reportedIndex := postPoll(t, baseURL, pollTestRequest{
+		Token:          "reported-index-token",
+		AllocatedBytes: totalData,
+		MetadataBytes:  metadataBudgetPtr(metadataBudgetBytes),
+		IndexHash:      &first.IndexHash,
+		Port:           6881,
+	})
+	if len(reportedIndex.Wanted) == 0 || len(reportedIndex.Wanted) >= len(datasets) {
+		t.Fatalf("reported-index wanted = %v, want a nonempty proper subset", reportedIndex.Wanted)
+	}
+}
+
+func metadataBudgetPtr(value int64) *int64 {
+	return &value
+}
+
 func TestPollIgnoresStaleProviderAssignmentsInFill(t *testing.T) {
 	options, _, _ := newIngestedServer(t, 1, "a.txt", "b.txt")
 	options.RandomIntN = func(limit int) int {
@@ -367,6 +527,10 @@ func TestPollRejectsMissingOrNullFieldsWithoutMutation(t *testing.T) {
 		{name: "null port", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"port":null,"datasets":[%s]}`, token, datasetJSON)},
 		{name: "omitted datasets", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"port":7777}`, token)},
 		{name: "null datasets", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"port":7777,"datasets":null}`, token)},
+		{name: "null metadata bytes", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"metadata_bytes":null,"port":7777,"datasets":[%s]}`, token, datasetJSON)},
+		{name: "negative metadata bytes", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"metadata_bytes":-1,"port":7777,"datasets":[%s]}`, token, datasetJSON)},
+		{name: "null index hash", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"metadata_bytes":1000,"index_hash":null,"port":7777,"datasets":[%s]}`, token, datasetJSON)},
+		{name: "invalid index hash", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"metadata_bytes":1000,"index_hash":"bad","port":7777,"datasets":[%s]}`, token, datasetJSON)},
 		{name: "omitted info hash", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"port":7777,"datasets":[{"downloaded_bytes":2,"wanted":true}]}`, token)},
 		{name: "null info hash", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"port":7777,"datasets":[{"info_hash":null,"downloaded_bytes":2,"wanted":true}]}`, token)},
 		{name: "omitted downloaded bytes", body: fmt.Sprintf(`{"token":%q,"allocated_bytes":999,"port":7777,"datasets":[{"info_hash":%q,"wanted":true}]}`, token, dataset.InfoHash)},

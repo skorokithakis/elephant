@@ -20,6 +20,7 @@ type ProviderPollParams struct {
 	Address        string
 	Port           int
 	AllocatedBytes int64
+	MetadataBytes  *int64
 	Now            int64
 	LiveSince      int64
 	Report         []ProviderDatasetReport
@@ -36,6 +37,7 @@ type ProviderPollState struct {
 	ProviderID         int64
 	Created            bool
 	AllocatedBytes     int64
+	MetadataBytes      *int64
 	CurrentAssignments []ProviderAssignment
 	ReportedWanted     []int64
 	AssignmentCounts   map[int64]int
@@ -75,10 +77,16 @@ func (c *Catalogue) ProcessPoll(ctx context.Context, params ProviderPollParams, 
 	if err != nil {
 		return nil, err
 	}
+	var metadataBytes *int64
+	if params.MetadataBytes != nil {
+		value := *params.MetadataBytes
+		metadataBytes = &value
+	}
 	newWanted, err := decide(ProviderPollState{
 		ProviderID:         providerID,
 		Created:            created,
 		AllocatedBytes:     params.AllocatedBytes,
+		MetadataBytes:      metadataBytes,
 		CurrentAssignments: currentAssignments,
 		ReportedWanted:     reportedWanted,
 		AssignmentCounts:   counts,
@@ -109,6 +117,9 @@ func validateProviderPoll(params ProviderPollParams, decide ProviderPollDecision
 	}
 	if params.AllocatedBytes < 0 {
 		return errors.New("provider allocation is negative")
+	}
+	if params.MetadataBytes != nil && *params.MetadataBytes < 0 {
+		return errors.New("provider metadata space is negative")
 	}
 	if params.Now < 0 {
 		return errors.New("poll time is negative")

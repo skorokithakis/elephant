@@ -71,7 +71,7 @@ func waitForInitialHash(t *testing.T, torrentInstance *torrent.Torrent) {
 		checking := false
 		for index := 0; index < int(torrentInstance.NumPieces()); index++ {
 			state := torrentInstance.PieceState(index)
-			if state.Checking || state.Hashing || state.QueuedForHash {
+			if state.Checking || state.Hashing || state.QueuedForHash || state.Marking {
 				checking = true
 				break
 			}

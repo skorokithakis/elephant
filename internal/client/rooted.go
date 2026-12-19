@@ -342,6 +342,29 @@ func inspectRootedPrivateStagingFile(parentFD int, name, displayPath string) (un
 	return stat, true, nil
 }
 
+func restoreRootedPrivateStagingWritePermission(parentFD int, name, displayPath string) error {
+	file, err := openRootedFileAt(parentFD, name, unix.O_RDONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	stat, err := rootedFstat(int(file.Fd()))
+	if err != nil {
+		return err
+	}
+	if !rootedIsRegular(stat) {
+		return fmt.Errorf("private staging path %s is not a regular file", displayPath)
+	}
+	if stat.Nlink != 1 {
+		return fmt.Errorf("private staging path %s is shared", displayPath)
+	}
+	mode := uint32(stat.Mode) & 0o7777
+	if mode&uint32(unix.S_IWUSR) != 0 {
+		return nil
+	}
+	return unix.Fchmod(int(file.Fd()), mode|uint32(unix.S_IWUSR))
+}
+
 func openRootedTempFileAt(dirFD int, prefix string) (*os.File, string, error) {
 	for attempt := 0; attempt < 100; attempt++ {
 		var random [12]byte

@@ -178,6 +178,86 @@ func TestAssignDatasetsTrimsNewestAssignmentsToReducedQuota(t *testing.T) {
 	}
 }
 
+func metadataBudget(value int64) *int64 {
+	return &value
+}
+
+func TestAssignDatasetsFitsMetadataBudgetAndKeepsStickyAssignments(t *testing.T) {
+	datasets := []assignmentDataset{
+		{ID: 1, SizeBytes: 10, MetadataBytes: 40},
+		{ID: 2, SizeBytes: 10, MetadataBytes: 40},
+		{ID: 3, SizeBytes: 10, MetadataBytes: 40},
+	}
+	wanted := assignDatasets(assignmentInput{
+		Datasets:         datasets,
+		AllocatedBytes:   30,
+		MetadataBudget:   metadataBudget(100),
+		MetadataOverhead: 20,
+		Counts:           map[int64]int{1: 0, 2: 5, 3: 10},
+	}, rarestOnlyRandom)
+	if !equalIDs(wanted, []int64{1, 2}) {
+		t.Fatalf("metadata-fitting wanted = %v, want [1 2]", wanted)
+	}
+
+	wanted = assignDatasets(assignmentInput{
+		Datasets:       datasets,
+		AllocatedBytes: 30,
+		Current: []assignmentRecord{
+			{DatasetID: 1, AssignedAt: 1},
+			{DatasetID: 2, AssignedAt: 2},
+		},
+		MetadataBudget:   metadataBudget(80),
+		MetadataOverhead: 20,
+	}, rarestOnlyRandom)
+	if !equalIDs(wanted, []int64{1}) {
+		t.Fatalf("sticky metadata trimmed wanted = %v, want [1]", wanted)
+	}
+}
+
+func TestAssignDatasetsChargesExistingCachedDatasetMetadata(t *testing.T) {
+	datasets := []assignmentDataset{
+		{ID: 1, SizeBytes: 10, MetadataBytes: 60, Unavailable: true},
+		{ID: 2, SizeBytes: 10, MetadataBytes: 40},
+		{ID: 3, SizeBytes: 10, MetadataBytes: 40},
+	}
+	wanted := assignDatasets(assignmentInput{
+		Datasets:         datasets,
+		AllocatedBytes:   30,
+		MetadataBudget:   metadataBudget(120),
+		MetadataOverhead: 10,
+		Counts:           map[int64]int{2: 0, 3: 5},
+	}, rarestOnlyRandom)
+	if !equalIDs(wanted, []int64{2, 3}) {
+		t.Fatalf("uncached wanted = %v, want [2 3]", wanted)
+	}
+
+	wanted = assignDatasets(assignmentInput{
+		Datasets:         datasets,
+		AllocatedBytes:   30,
+		MetadataBudget:   metadataBudget(120),
+		MetadataOverhead: 10,
+		CachedDatasetIDs: []int64{1},
+		Counts:           map[int64]int{2: 0, 3: 5},
+	}, rarestOnlyRandom)
+	if !equalIDs(wanted, []int64{2}) {
+		t.Fatalf("cached metadata wanted = %v, want [2]", wanted)
+	}
+}
+
+func TestAssignDatasetsLegacyPollIgnoresMetadataBudget(t *testing.T) {
+	wanted := assignDatasets(assignmentInput{
+		Datasets: []assignmentDataset{
+			{ID: 1, SizeBytes: 10, MetadataBytes: 1000},
+			{ID: 2, SizeBytes: 10, MetadataBytes: 1000},
+		},
+		AllocatedBytes:   20,
+		CachedDatasetIDs: []int64{1},
+	}, rarestOnlyRandom)
+	if len(wanted) != 2 {
+		t.Fatalf("legacy wanted = %v, want both datasets", wanted)
+	}
+}
+
 func BenchmarkAssignDatasetsFullFill10000(b *testing.B) {
 	const datasetCount = 10000
 	datasets := make([]assignmentDataset, datasetCount)

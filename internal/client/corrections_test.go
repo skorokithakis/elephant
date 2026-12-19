@@ -1288,12 +1288,15 @@ func TestTruncatedSharedFileKeepsAvailableBytesAndRepairsOverLoopback(t *testing
 	partPath := contentPath + ".part"
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		partInfo, statErr := os.Lstat(partPath)
-		if statErr == nil && partInfo.Mode().IsRegular() && partInfo.Size() == available {
+		partInfo, partErr := os.Lstat(partPath)
+		_, finalErr := os.Lstat(contentPath)
+		partReady := partErr == nil && partInfo.Mode().IsRegular() && partInfo.Size() == available
+		finalReleased := os.IsNotExist(finalErr)
+		if partReady && finalReleased {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("private staging did not preserve available bytes: size=%v err=%v", partInfo, statErr)
+			t.Fatalf("private repair staging did not finish: part=%v partErr=%v finalErr=%v", partInfo, partErr, finalErr)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

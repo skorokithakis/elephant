@@ -297,7 +297,8 @@ func TestPollOncePersistsValidatedMetadataAndReportsFullState(t *testing.T) {
 		t.Fatalf("poll requests = %d, want 1", len(requests))
 	}
 	request := requests[0]
-	if request.Token != storage.Token() || request.AllocatedBytes != datasetBudget(12345) || request.Port != 6881 {
+	if request.Token != storage.Token() || request.AllocatedBytes != datasetBudget(12345) ||
+		request.MetadataBytes != metadataAllowance(12345) || request.IndexHash != "" || request.Port != 6881 {
 		t.Fatalf("poll request identity = %+v", request)
 	}
 	if len(request.Datasets) != 1 || request.Datasets[0].InfoHash != infoHash ||
@@ -325,6 +326,9 @@ func TestPollOncePersistsValidatedMetadataAndReportsFullState(t *testing.T) {
 	requestMutex.Lock()
 	if len(requests) != 2 || indexRequests != 1 || torrentRequests != 1 {
 		t.Fatalf("cached metadata requested again: polls=%d index=%d torrents=%d", len(requests), indexRequests, torrentRequests)
+	}
+	if requests[1].IndexHash != indexSHA256(indexData) {
+		t.Fatalf("second poll index hash = %q, want %q", requests[1].IndexHash, indexSHA256(indexData))
 	}
 	requestMutex.Unlock()
 	entries, err := os.ReadDir(storage.Path())
